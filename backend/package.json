@@ -7,7 +7,10 @@
     "start": "tsx src/server.ts",
     "typecheck": "tsc --noEmit",
     "seed": "tsx scripts/seed.ts",
-    "send:event": "tsx scripts/send-test-event.ts"
+    "send:event": "tsx scripts/send-test-event.ts",
+    "worker": "tsx watch src/worker.ts",
+    "test": "vitest run",
+    "test:grouping": "tsx scripts/test-grouping.ts"
   },
   "keywords": [],
   "author": "",
@@ -25,6 +28,7 @@
     "@types/express": "^5.0.6",
     "@types/node": "^26.6.12",
     "tsx": "^4.23.16",
-    "typescript": "^7.1.2"
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
   }
 }

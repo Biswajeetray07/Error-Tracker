@@ -16,6 +16,9 @@ const issueSchema = new Schema(
     eventCount: { type: Number, default: 0 },
     firstSeen: { type: Date, required: true },
     lastSeen: { type: Date, required: true },
+    /** Every release this error has appeared in ("releases affected"; also used
+     *  to decide whether an event after a fix is a regression). */
+    releases: { type: [String], default: [] },
     /** How it was fixed, filled in when the issue is resolved (Phase 9).
      *  Fed to the AI for similar future issues: the "past fixes" claim. */
     resolution: {

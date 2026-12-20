@@ -1,21 +1,8 @@
 import { Queue } from "bullmq";
 import { onRedisError, redis } from "./redis.js";
-import type { EventPayload, LogPayload } from "./ingest/schemas.js";
+import { EVENTS_QUEUE, LOGS_QUEUE, type EventJobData, type LogsJobData } from "./jobs.js";
 
-export const EVENTS_QUEUE = "events";
-export const LOGS_QUEUE = "logs";
-
-export type EventJobData = {
-  projectId: string;
-  event: EventPayload;
-  receivedAt: string;
-};
-
-export type LogsJobData = {
-  projectId: string;
-  logs: LogPayload[];
-  receivedAt: string;
-};
+export { eventJobId } from "./jobs.js";
 
 const defaultJobOptions = {
   // If the worker fails (e.g. MongoDB briefly down), retry with backoff:
@@ -47,11 +34,6 @@ export const logsQueue = new Queue<LogsJobData>(LOGS_QUEUE, {
 // Without a listener, BullMQ prints a stack trace on every reconnect attempt.
 eventsQueue.on("error", onRedisError);
 logsQueue.on("error", onRedisError);
-
-/** BullMQ job ids cannot contain ":". */
-export function eventJobId(projectId: string, eventId: string) {
-  return `${projectId}_${eventId}`;
-}
 
 export async function closeQueues() {
   await Promise.all([eventsQueue.close(), logsQueue.close()]);

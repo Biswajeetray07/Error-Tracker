@@ -44,12 +44,12 @@
 | C1 | Drop-in SDK for **Node** apps | 6 | `npm i` the SDK into demo-app, 3-line `init()`, an uncaught exception appears in the dashboard | ⬜ |
 | C2 | Drop-in SDK for **browser** apps | 7 | Script/package in a demo web page; a thrown error appears in the dashboard | ⬜ |
 | C3 | Captures **logs leading up to** the crash | 5, 6 | Issue detail shows the last ≤50 log lines before the crash | ⬜ |
-| C4 | **Groups duplicates** by stack-trace fingerprinting | 4 | 1,000 events, same stack, different eventIds → **1 issue, eventCount = 1000**; same stack with shifted line numbers → still 1 issue; different function → new issue | ⬜ |
+| C4 | **Groups duplicates** by stack-trace fingerprinting | 4 | 1,000 events, same stack, different eventIds → **1 issue, eventCount = 1000**; same stack with shifted line numbers → still 1 issue; different function → new issue | ✅ `npm run test:grouping` |
 | C5 | **Correlates errors + logs across services** by request ID | 5, 6 | demo `api` → `payments` (two processes). A crash in `payments` shows logs from **both** services with the same requestId | ⬜ |
 | C6 | **Alerts once per issue** | 8 | 5,000-event burst → **exactly 1** webhook alert. Resolve → same error recurs → **exactly 1** more (regression) | ⬜ |
 | C7 | Context: **release, user, prior actions** | 6, 7, 9 | Issue/event view shows release, environment, user, and breadcrumbs (clicks, navigation, fetches, console) | ⬜ |
-| C8 | **Queue-based ingestion** absorbs bursts | 3, 12 | API returns `202` without touching MongoDB; burst test: API stays responsive while worker drains the queue | 🟡 API side ✅; drain + measurement in Phase 4/12 |
-| C9 | **Idempotent writes** | 3, 4 | Same eventId sent 5× → **1 event, eventCount = 1** (BullMQ jobId dedupe + unique `{projectId,eventId}` index) | 🟡 queue layer ✅ (5× → 1 job); DB layer in Phase 4 |
+| C8 | **Queue-based ingestion** absorbs bursts | 3, 12 | API returns `202` without touching MongoDB; burst test: API stays responsive while worker drains the queue | 🟡 API side ✅; worker drains 1,000 in 1.8 s after last send; final measurement Phase 12 |
+| C9 | **Idempotent writes** | 3, 4 | Same eventId sent 5× → **1 event, eventCount = 1** (BullMQ jobId dedupe + unique `{projectId,eventId}` index) | ✅ queue layer (5× → 1 job) + DB layer (in-batch, later batch, 2 workers racing) |
 | C10 | AI summary **cites source lines** | 6, 11 | Summary contains citations that point at real stack frames with code context | ⬜ |
 | C11 | AI summary **cites logs** | 11 | Summary cites specific correlated log lines | ⬜ |
 | C12 | AI summary cites **similar past issues** via **vector search** | 11 | `$vectorSearch` on `issues.embedding` returns related issues; summary cites them | ⬜ |
@@ -65,6 +65,7 @@ Each phase ends with **Done when**. Commit after each phase.
 
 ### Phase 0: Local services ✅ (MongoDB) / ⬜ (Redis)
 - MongoDB 8.3 runs as a Windows service: `mongodb://127.0.0.1:27017/tracewise` ✅
+- MongoDB must be a **single-node replica set** (`rs0`) for transactions (Phase 4). Admin PowerShell: add `replication: replSetName: rs0` to `mongod.cfg`, `Restart-Service MongoDB`, `rs.initiate(...)`. The worker refuses to start without it and prints these steps. (Atlas and `mongodb-atlas-local` are replica sets already.)
 - Redis: `wsl --install -d Ubuntu` → `sudo apt install -y redis-server` → `sudo service redis-server start`
 - **Done when:** `redis-cli ping` → `PONG`
 
@@ -86,14 +87,19 @@ Each phase ends with **Done when**. Commit after each phase.
 - Return **202 Accepted**. The API **never writes events to MongoDB**.
 - **Done when:** a curl/Postman event returns 202 and the job is visible in Redis; a bad key → 401; bad body → 400.
 
-### Phase 4: Worker: fingerprinting, grouping, idempotency (C4, C9)
+### Phase 4: Worker: fingerprinting, grouping, idempotency (C4, C9) ✅ (verified 2026-12-20 on a temporary local replica set)
+- `npm test`: 16/16 fingerprint unit tests. `npm run test:grouping`: 13/13 end-to-end checks (burst, 5× same id, shifted lines, different bug, regression rules, DB-level duplicates in-batch / later batch / two workers racing).
+- Burst of 1,000: all stored **1.8 s after the last send** with batching (was 20.6 s with one transaction per event). Producer (rate limit 500/s) is now the bottleneck; max worker throughput measured in Phase 12.
+- To do on the user's machine: convert local MongoDB to replica set (Phase 0), then `npm run worker` drains the 1,671 queued jobs.
 - Separate process: `npm run worker`. Concurrency configurable. Retries with exponential backoff; failed jobs kept for inspection.
-- **Fingerprint** = sha256 of `exceptionType` + top 5 **in-app** frames as `function@normalizedFile` (**no line/column numbers**; strip hashes/query strings from file paths). Fallback when no in-app frames: exceptionType + message with numbers/IDs/UUIDs replaced by placeholders.
-- **Write order** (so retries never double-count):
-  1. Upsert Issue on `{projectId, fingerprint}` with `$setOnInsert` (title, culprit, firstSeen). Retry once on E11000 (race between two workers).
-  2. Insert Event. On **E11000 duplicate** → already processed → stop (no increment).
-  3. Only on successful insert: `$inc eventCount`, `$max lastSeen`.
-  4. If issue was `resolved` → set `unresolved` (regression) and flag for alert (Phase 8).
+- **Fingerprint** = sha256 of `exceptionType` + top 5 **in-app** frames as `function@normalizedFile` (**no line/column numbers**; file paths normalized: OS, install dir, protocol/host, query, bundler hashes). If no in-app frames: top 5 frames of any kind. If no frames at all: exceptionType + message with numbers/IDs/UUIDs replaced by placeholders.
+- **Micro-batching:** jobs are collected into batches (up to `WORKER_BATCH_SIZE`=100, max wait 50 ms). **One MongoDB transaction per batch** (so a crash halfway can never store an event without counting it; and 100 events of the same bug = 1 issue update, not 100 competing ones). If a batch fails, its events are retried one by one so one bad event can't fail the others.
+  1. Find the Issue on `{projectId, fingerprint}`; create it if missing (E11000 race between two workers → retry, then group into it).
+  2. Skip events already stored or repeated in the batch (reported as duplicate). Insert the rest with `insertMany`. If another worker inserted the same event meanwhile → E11000 → transaction rolls back → batch retried from a fresh read.
+  3. `$inc eventCount`, `$max lastSeen`, `$min firstSeen`, `$addToSet releases`.
+  4. **Regression:** issue `resolved` → set `unresolved` (and flag for alert, Phase 8), unless the event comes from an older release already seen before the fix (`resolution.fixedInRelease`).
+- Client timestamps in the future are clamped to the receive time.
+- Tests: `npm test` (fingerprint unit tests) and `npm run test:grouping` (end-to-end: burst, 5× same id, shifted lines, different bug, regression rules).
 - **Done when:** C4 and C9 acceptance checks pass (write them as a script: `npm run test:grouping`).
 
 ### Phase 5: Logs + cross-service correlation (C3, C5)

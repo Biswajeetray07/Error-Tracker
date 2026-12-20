@@ -10,6 +10,10 @@ const EnvSchema = z.object({
   REDIS_URL: z.string().default("redis://localhost:6379"),
   /** Max ingestion requests per project per second before we answer 429 */
   RATE_LIMIT_PER_SECOND: z.coerce.number().int().positive().default(500),
+  /** Max events the worker writes in one MongoDB transaction */
+  WORKER_BATCH_SIZE: z.coerce.number().int().positive().default(100),
+  /** Max time the worker waits to fill a batch before writing what it has */
+  WORKER_BATCH_WAIT_MS: z.coerce.number().int().positive().default(50),
 });
 
 const parsed = EnvSchema.safeParse(process.env);
