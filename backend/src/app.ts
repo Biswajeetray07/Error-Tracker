@@ -5,6 +5,7 @@ import { isRedisReady } from "./redis.js";
 import { eventsQueue, logsQueue } from "./queues.js";
 import { ingestRouter } from "./routes/ingest.js";
 import { dashboardRouter } from "./routes/dashboard.js";
+import { authRouter } from "./routes/auth.js";
 
 // The app is built here and started in server.ts, so tests can import the app
 // without opening a port.
@@ -43,7 +44,10 @@ export function createApp() {
   // SDK ingestion endpoints (write-only, x-api-key)
   app.use("/api/v1", ingestRouter);
 
-  // Dashboard read endpoints (user login in Phase 9; dev-only until then)
+  // Dashboard login (session cookie)
+  app.use("/api/auth", authRouter);
+
+  // Dashboard API (needs login; each project only visible to its owner)
   app.use("/api/dashboard", dashboardRouter);
 
   // Unknown routes

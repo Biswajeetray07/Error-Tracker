@@ -19,6 +19,9 @@ const issueSchema = new Schema(
     /** Every release this error has appeared in ("releases affected"; also used
      *  to decide whether an event after a fix is a regression). */
     releases: { type: [String], default: [] },
+    /** Every service / environment it appeared in (filters in the issues list) */
+    services: { type: [String], default: [] },
+    environments: { type: [String], default: [] },
     /** How it was fixed, filled in when the issue is resolved (Phase 9).
      *  Fed to the AI for similar future issues: the "past fixes" claim. */
     resolution: {
@@ -48,6 +51,9 @@ const issueSchema = new Schema(
 issueSchema.index({ projectId: 1, fingerprint: 1 }, { unique: true });
 // Dashboard list: "unresolved issues in this project, most recent first"
 issueSchema.index({ projectId: 1, status: 1, lastSeen: -1 });
+// Dashboard list without a status filter, sorted by last seen / most events
+issueSchema.index({ projectId: 1, lastSeen: -1 });
+issueSchema.index({ projectId: 1, eventCount: -1 });
 
 export type Issue = InferSchemaType<typeof issueSchema>;
 export const IssueModel = model("Issue", issueSchema);

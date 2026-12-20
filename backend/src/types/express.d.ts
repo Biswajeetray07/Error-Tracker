@@ -4,8 +4,10 @@ export {};
 declare global {
   namespace Express {
     interface Request {
-      /** Set by apiKeyAuth: the project that owns the API key. */
+      /** The project in scope: set by apiKeyAuth (SDK) or requireProjectOwner (dashboard). */
       projectId?: string;
+      /** The logged-in dashboard user: set by requireAuth. */
+      userId?: string;
     }
   }
 }

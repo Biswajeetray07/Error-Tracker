@@ -149,15 +149,22 @@ Package in `sdk/` (TypeScript, built to ESM+CJS).
 - **Done when:** `npm run test:alerts` passes (5,000-event burst → 1 alert; regression → 1 more; open issue keeps crashing → no more; webhook down once → retried and delivered once).
 
 ### Phase 9: Dashboard + auth (C7, C13)
-- React + Vite + TS in `dashboard/`.
-- **Auth:** `User` model, signup/login (bcrypt + JWT in httpOnly cookie). Projects belong to users; **every `/api/dashboard` route checks the logged-in user owns the project**, and the temporary `devOnlyUntilAuth` guard is removed.
+**9a. Backend API** 🟡 code written; waiting for the user's test output (`npm run test:dashboard`)
+- **Auth** (`/api/auth`): signup / login / logout / me. Passwords hashed with **scrypt** (built into Node, salted, constant-time compare; unknown emails take as long as wrong passwords). Session = **JWT (HS256, `JWT_SECRET`) in an httpOnly, SameSite=Lax cookie** (Secure in production), 7 days. **10 failed logins per email+IP → 429 for 15 min** (Redis).
+- **Ownership:** projects have `ownerId`; every `/api/dashboard/projects/:projectId/...` route checks the logged-in user owns it, else **404** (not 403, so project ids can't be probed). `devOnlyUntilAuth` removed.
+- Routes: projects list (open-issue counts) / create / get / PATCH (name, webhook http(s) or null) / rotate-key (old key stops at once: cache entry dropped) / alerts test; issues list (filters status/service/release/environment, title search with regex escaped, sort lastSeen/firstSeen/eventCount, paging, dropdown values); issue detail (+ latest event, alert history; embedding hidden); issue events (paged); resolve (**fix note required**, http(s) link, fixed-in release) / ignore / reopen; event detail; event context.
+- Issues now also record `services` and `environments` (for the filters).
+- `npm run claim:demo -- <email>` gives the pre-login "Demo App" project to an account.
+
+**9b. Frontend**
+- React + Vite + TS in `dashboard/`. Vite dev proxy `/api` → `http://localhost:4000` (same origin: cookie works, no CORS).
 - Pages:
   - Projects: create project, show/rotate API key, SDK snippet.
   - Project settings → Alerts: alert webhook URL (Discord/Slack) + "Send test alert" button (needed so C6 is configurable from the UI, not only .env).
   - Issues list: filter by status/service/release/environment, sort by lastSeen/eventCount, search by title.
   - Issue detail: stack trace with source context, event list, release/env/user, breadcrumbs timeline, **correlated logs timeline across services**, AI summary panel with clickable citations.
   - Actions: **Resolve (requires fix note + optional commit/PR link + fixed-in release)**, Ignore, Reopen.
-- **Done when:** full click-through works logged in; another user cannot see your project (403).
+- **Done when:** full click-through works logged in; another user cannot see your project (404).
 
 ### Phase 10: PII scrubbing (C14)
 - One shared scrubber module used by **SDK (before send)**, **worker (before storage)**, and **AI step (before prompt)**.

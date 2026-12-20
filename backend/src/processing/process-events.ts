@@ -214,7 +214,15 @@ async function writeBatch(items: Prepared[], session: ClientSession): Promise<Pr
     );
 
     // --- 4. One counter update per issue ---------------------------------
-    type Totals = { count: number; first: Date; last: Date; releases: Set<string>; regressed: boolean };
+    type Totals = {
+      count: number;
+      first: Date;
+      last: Date;
+      releases: Set<string>;
+      services: Set<string>;
+      environments: Set<string>;
+      regressed: boolean;
+    };
     const totals = new Map<string, Totals>();
     const announcedNew = new Set<string>();
 
@@ -225,13 +233,23 @@ async function writeBatch(items: Prepared[], session: ClientSession): Promise<Pr
 
       let t = totals.get(item.issueKey);
       if (!t) {
-        t = { count: 0, first: item.timestamp, last: item.timestamp, releases: new Set(), regressed: false };
+        t = {
+          count: 0,
+          first: item.timestamp,
+          last: item.timestamp,
+          releases: new Set(),
+          services: new Set(),
+          environments: new Set(),
+          regressed: false,
+        };
         totals.set(item.issueKey, t);
       }
       t.count++;
       if (item.timestamp < t.first) t.first = item.timestamp;
       if (item.timestamp > t.last) t.last = item.timestamp;
       if (release) t.releases.add(release);
+      if (item.data.event.service) t.services.add(item.data.event.service);
+      if (item.data.event.environment) t.environments.add(item.data.event.environment);
 
       let outcome: ProcessOutcome = "grouped";
       if (created.has(item.issueKey) && !announcedNew.has(item.issueKey)) {
@@ -267,18 +285,26 @@ async function writeBatch(items: Prepared[], session: ClientSession): Promise<Pr
     if (alerts.length > 0) await AlertModel.insertMany(alerts, { session });
 
     await IssueModel.bulkWrite(
-      [...totals].map(([issueKey, t]) => ({
-        updateOne: {
-          filter: { _id: issues.get(issueKey)!._id },
-          update: {
-            $inc: { eventCount: t.count },
-            $max: { lastSeen: t.last },
-            $min: { firstSeen: t.first },
-            ...(t.releases.size > 0 ? { $addToSet: { releases: { $each: [...t.releases] } } } : {}),
-            ...(t.regressed ? { $set: { status: "unresolved" } } : {}),
+      [...totals].map(([issueKey, t]) => {
+        // Remember every release / service / environment the issue appeared in.
+        const addToSet: Record<string, { $each: string[] }> = {};
+        if (t.releases.size > 0) addToSet.releases = { $each: [...t.releases] };
+        if (t.services.size > 0) addToSet.services = { $each: [...t.services] };
+        if (t.environments.size > 0) addToSet.environments = { $each: [...t.environments] };
+
+        return {
+          updateOne: {
+            filter: { _id: issues.get(issueKey)!._id },
+            update: {
+              $inc: { eventCount: t.count },
+              $max: { lastSeen: t.last },
+              $min: { firstSeen: t.first },
+              ...(Object.keys(addToSet).length > 0 ? { $addToSet: addToSet } : {}),
+              ...(t.regressed ? { $set: { status: "unresolved" } } : {}),
+            },
           },
-        },
-      })),
+        };
+      }),
       { session },
     );
   }

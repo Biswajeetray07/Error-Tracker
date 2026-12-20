@@ -8,6 +8,15 @@ const CACHE_TTL_MS = 60_000;
 const CACHE_MAX = 10_000;
 const cache = new Map<string, { projectId: string; expiresAt: number }>();
 
+/**
+ * Drop a key from the cache right away (called when a key is rotated), so the
+ * old key stops working immediately in this API process. Other API processes
+ * (if you run several) stop accepting it within CACHE_TTL_MS.
+ */
+export function forgetApiKey(apiKey: string) {
+  cache.delete(apiKey);
+}
+
 export async function apiKeyAuth(req: Request, res: Response, next: NextFunction) {
   const apiKey = req.header("x-api-key");
   if (!apiKey) {

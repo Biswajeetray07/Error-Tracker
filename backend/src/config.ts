@@ -16,6 +16,8 @@ const EnvSchema = z.object({
   WORKER_BATCH_WAIT_MS: z.coerce.number().int().positive().default(50),
   /** Where the dashboard runs; alerts link to the issue page there */
   DASHBOARD_URL: z.url().default("http://localhost:5173"),
+  /** Signs login sessions. Long random string; changing it logs everyone out. */
+  JWT_SECRET: z.string().min(32, "must be at least 32 characters (see .env.example)"),
 });
 
 const parsed = EnvSchema.safeParse(process.env);

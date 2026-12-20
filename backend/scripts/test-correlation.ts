@@ -10,7 +10,8 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { config } from "../src/config.js";
 import { connectDB, disconnectDB } from "../src/db.js";
-import { EventModel, IssueModel, LogEntryModel, ProjectModel } from "../src/models/index.js";
+import { AlertModel, EventModel, IssueModel, LogEntryModel, ProjectModel, UserModel } from "../src/models/index.js";
+import { SessionClient } from "./lib/client.js";
 import { processLogs } from "../src/processing/process-logs.js";
 import { LogsPayloadSchema } from "../src/ingest/schemas.js";
 
@@ -45,8 +46,16 @@ async function waitFor(what: string, condition: () => Promise<boolean>, timeoutM
 
 async function main() {
   await connectDB();
+
+  // A logged-in dashboard user who owns the test project
+  const owner = new SessionClient();
+  const email = `correlation-test-${Date.now()}@example.com`;
+  const signup = await owner.post("/api/auth/signup", { email, name: "Test", password: "correct-horse-battery" });
+  if (signup.status !== 201) throw new Error(`Signup failed (${signup.status}): ${JSON.stringify(signup.body)}`);
+
   const project = await ProjectModel.create({
     name: `correlation-test-${Date.now()}`,
+    ownerId: signup.body.user.id,
     apiKey: `tw_test_${randomBytes(16).toString("hex")}`,
   });
   const projectId = project._id;
@@ -102,11 +111,14 @@ async function main() {
 
     check("Re-sent log batch stored once (8 lines, not 12)", 8, await LogEntryModel.countDocuments({ projectId }));
 
-    // --- Ask the dashboard API for the crash's context ----------------------
+    // --- Ask the dashboard API for the crash's context (logged in as owner) --
     const event = await EventModel.findOne({ projectId }).lean();
-    const res = await fetch(`${BASE}/api/dashboard/projects/${projectId}/events/${event!._id}/context`);
+    const anonymous = await fetch(`${BASE}/api/dashboard/projects/${projectId}/events/${event!._id}/context`);
+    check("Context endpoint without login -> 401", 401, anonymous.status);
+
+    const res = await owner.get(`/api/dashboard/projects/${projectId}/events/${event!._id}/context`);
     check("Context endpoint answers 200", 200, res.status);
-    const ctx = (await res.json()) as {
+    const ctx = res.body as {
       services: string[];
       requestLogs: { message: string; service: string; requestId: string; timestamp: string }[];
       recentLogs: { message: string; service: string; timestamp: string }[];
@@ -132,11 +144,11 @@ async function main() {
     check("C3: recent logs only from the crashing service", true, ctx.recentLogs.every((l) => l.service === "payments"));
 
     // --- Edge cases ----------------------------------------------------------
-    const missing = await fetch(`${BASE}/api/dashboard/projects/${projectId}/events/507f1f77bcf86cd799439011/context`);
+    const missing = await owner.get(`/api/dashboard/projects/${projectId}/events/507f1f77bcf86cd799439011/context`);
     check("Unknown event -> 404", 404, missing.status);
-    const garbage = await fetch(`${BASE}/api/dashboard/projects/${projectId}/events/not-an-id/context`);
+    const garbage = await owner.get(`/api/dashboard/projects/${projectId}/events/not-an-id/context`);
     check("Invalid event id -> 404", 404, garbage.status);
-    const otherProject = await fetch(`${BASE}/api/dashboard/projects/507f1f77bcf86cd799439011/events/${event!._id}/context`);
+    const otherProject = await owner.get(`/api/dashboard/projects/507f1f77bcf86cd799439011/events/${event!._id}/context`);
     check("Event of another project -> 404", 404, otherProject.status);
     const readWithSdkKey = await fetch(`${BASE}/api/v1/events/${event!._id}`, { headers: { "x-api-key": project.apiKey } });
     check("SDK key cannot read data (no read routes under /api/v1)", 404, readWithSdkKey.status);
@@ -163,6 +175,8 @@ async function main() {
       EventModel.deleteMany({ projectId }),
       IssueModel.deleteMany({ projectId }),
       ProjectModel.deleteOne({ _id: projectId }),
+      AlertModel.deleteMany({ projectId }),
+      UserModel.deleteOne({ email }),
     ]);
     await disconnectDB();
   }
