@@ -45,9 +45,37 @@ export interface Resolution {
   fixedInRelease?: string;
 }
 
+/** One numbered source the AI was given: [F1] stack frame, [L1] log line, [I1] similar past issue */
+export interface AiSource {
+  id: string;
+  kind: "frame" | "log" | "issue";
+  label?: string;
+  text?: string;
+  /** issue: the similar issue's _id (links to its page) */
+  ref?: string;
+}
+
+export interface AiAnalysis {
+  status: "pending" | "done" | "failed" | "off";
+  cause?: string;
+  evidence?: { text: string; sources: string[] }[];
+  fix?: string;
+  fixSources?: string[];
+  confidence?: "low" | "medium" | "high";
+  sources?: AiSource[];
+  inputs?: { frames?: number; logs?: number; issues?: number };
+  similar?: { issueId: string; title: string; status: string; score: number }[];
+  droppedCitations?: string[];
+  droppedClaims?: number;
+  model?: string;
+  error?: string;
+  requestedAt?: string;
+  generatedAt?: string;
+}
+
 export interface Issue extends IssueListItem {
   resolution?: Resolution;
-  aiSummary?: string;
+  ai?: AiAnalysis;
 }
 
 export interface IssueListResponse {
@@ -120,6 +148,8 @@ export interface IssueDetailResponse {
   issue: Issue;
   latestEvent: TrackedEvent | null;
   alerts: Alert[];
+  /** Which AI keys the server has (explains a missing summary) */
+  aiConfig: { summaries: boolean; embeddings: boolean };
 }
 
 export interface LogLine {

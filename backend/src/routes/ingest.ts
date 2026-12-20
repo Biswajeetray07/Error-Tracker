@@ -39,7 +39,7 @@ ingestRouter.post("/events", async (req, res) => {
   try {
     // jobId = project + eventId: if the SDK retries the same event, BullMQ
     // sees the id already exists and does not add a second job.
-    await eventsQueue.add(
+    await eventsQueue.get().add(
       "event",
       { projectId, event, receivedAt: new Date().toISOString() },
       { jobId: eventJobId(projectId, event.eventId) },
@@ -66,7 +66,7 @@ ingestRouter.post("/logs", async (req, res) => {
   const batchId = parsed.data.batchId ?? randomUUID();
 
   try {
-    await logsQueue.add(
+    await logsQueue.get().add(
       "logs",
       { projectId, logs, receivedAt: new Date().toISOString() },
       { jobId: eventJobId(projectId, batchId) },

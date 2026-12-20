@@ -13,6 +13,10 @@ import {
 import { formatIssues } from "../ingest/schemas.js";
 import { getEventContext } from "../services/event-context.js";
 import { sendTestAlert } from "../alerts/deliver.js";
+import { markAiPending } from "../ai/analyze.js";
+import { aiConfig } from "../config.js";
+import { aiJobId } from "../jobs.js";
+import { aiQueue } from "../queues.js";
 
 /**
  * Read/manage API for the dashboard. Every route needs a login session
@@ -247,7 +251,24 @@ projectRouter.get("/issues/:issueId", async (req, res) => {
       .limit(10)
       .lean(),
   ]);
-  res.json({ issue: issueView(issue), latestEvent, alerts });
+  // aiConfig: lets the dashboard explain why there is no AI summary (keys not set)
+  res.json({ issue: issueView(issue), latestEvent, alerts, aiConfig: { summaries: aiConfig.summaries, embeddings: aiConfig.embeddings } });
+});
+
+// POST /projects/:projectId/issues/:issueId/ai -> ("Regenerate") analyse the issue again
+projectRouter.post("/issues/:issueId/ai", async (req, res) => {
+  const issueId = req.params["issueId"] ?? "";
+  if (!isObjectId(issueId) || !(await IssueModel.exists({ _id: issueId, projectId: req.projectId! }))) {
+    res.status(404).json({ error: "Issue not found" });
+    return;
+  }
+  if (!aiConfig.summaries) {
+    res.status(400).json({ error: "AI summaries are off: set LLM_API_KEY and LLM_MODEL in backend/.env, then restart the API and worker" });
+    return;
+  }
+  await markAiPending(issueId);
+  await aiQueue.get().add("analyze", { issueId, reason: "regenerate" }, { jobId: aiJobId(issueId, "regenerate") });
+  res.status(202).json({ ok: true });
 });
 
 const PageQuery = z.object({

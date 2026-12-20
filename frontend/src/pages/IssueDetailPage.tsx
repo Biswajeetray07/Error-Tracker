@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
+import { AiPanel } from "../components/AiPanel";
 import { Breadcrumbs } from "../components/Breadcrumbs";
 import { RequestLogs } from "../components/RequestLogs";
 import { ResolveDialog } from "../components/ResolveDialog";
@@ -122,6 +123,8 @@ export function IssueDetailPage() {
           )}
         </div>
       )}
+
+      <AiPanel key={issue._id} projectId={project.id} issue={issue} aiConfig={current.aiConfig} now={now} onReload={detail.reload} />
 
       <div className="grid gap-5 lg:grid-cols-[1fr_18rem]">
         {/* --- The selected occurrence ---------------------------------------- */}

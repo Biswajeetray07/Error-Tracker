@@ -35,6 +35,8 @@
 | Docker | **Last phase only** (Phase 12) | Build the full site first |
 | API keys | **SDK keys are write-only** (`/api/v1`: send events/logs). Reading is only via `/api/dashboard` with user login (Phase 9). Sent as `x-api-key` (Node) or `?key=` (browser, Phase 7). **CORS `*` on `/api/v1` only**; no CORS on `/api/auth` / `/api/dashboard` | SDK keys are visible inside browser apps, so they must never be able to read data |
 | Language | TypeScript everywhere (backend, SDK, dashboard) | |
+| AI model (Phase 11) | **Any OpenAI-compatible chat API**, set in `.env` (`LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`). Default: **Groq** free tier (switched from NVIDIA NIM 2026-12-20: its free Kimi model timed out at 180 s); NVIDIA NIM still works by changing `.env`. **No paid Claude API** (user decision 2026-12-20) | Free; switching provider = changing 3 env vars |
+| Embeddings (Phase 11) | **Voyage AI `voyage-4`**, 1024 dimensions (`VOYAGE_API_KEY`) | 200M free tokens; same vectors for all issues |
 
 ---
 
@@ -51,11 +53,11 @@
 | C7 | Context: **release, user, prior actions** | 6, 7, 9 | Issue/event view shows release, environment, user, and breadcrumbs (clicks, navigation, fetches, console) | ✅ Node + browser SDKs send, stored (`npm run test:sdk`, `npm run test:browser`) + dashboard (9b: release, environment, user, request ID, tags, click → navigation → console → fetch breadcrumbs) |
 | C8 | **Queue-based ingestion** absorbs bursts | 3, 12 | API returns `202` without touching MongoDB; burst test: API stays responsive while worker drains the queue | 🟡 API side ✅; worker drains 1,000 in 1.8 s after last send; final measurement Phase 12 |
 | C9 | **Idempotent writes** | 3, 4 | Same eventId sent 5× → **1 event, eventCount = 1** (BullMQ jobId dedupe + unique `{projectId,eventId}` index) | ✅ queue layer (5× → 1 job) + DB layer (in-batch, later batch, 2 workers racing) |
-| C10 | AI summary **cites source lines** | 6, 11 | Summary contains citations that point at real stack frames with code context | 🟡 code context ✅ (`npm run test:sdk`: crashing line in `frame.context`); AI citations Phase 11 |
-| C11 | AI summary **cites logs** | 11 | Summary cites specific correlated log lines | ⬜ |
-| C12 | AI summary cites **similar past issues** via **vector search** | 11 | `$vectorSearch` on `issues.embedding` returns related issues; summary cites them | ⬜ |
-| C13 | Cites **past fixes** | 9, 11 | Resolving an issue requires a fix note (+ optional commit/PR link); a later similar issue's summary quotes that fix | 🟡 fix note required ✅ (`npm run test:dashboard` + 9b Resolve dialog); AI quoting it in Phase 11 |
-| C14 | **Removes personal data before any model sees it** | 10, 11 | Unit tests pass; event with email/card/token is stored redacted; the logged AI prompt contains no PII | 🟡 SDK + storage ✅ (`npm run test:pii` 20/20: PII sent to the API is not in MongoDB; `sdk` tests: Node SDK sends only scrubbed data); "the logged AI prompt contains no PII" in Phase 11 |
+| C10 | AI summary **cites source lines** | 6, 11 | Summary contains citations that point at real stack frames with code context | ✅ `npm run test:ai` (2026-12-20, Groq): answer cites real frames [F#] with their code, incl. the crashing line; code context also in `npm run test:sdk` |
+| C11 | AI summary **cites logs** | 11 | Summary cites specific correlated log lines | ✅ `npm run test:ai`: answer cites log lines [L#] that are stored lines of the same request |
+| C12 | AI summary cites **similar past issues** via **vector search** | 11 | `$vectorSearch` on `issues.embedding` returns related issues; summary cites them | ✅ `npm run test:ai`: `$vectorSearch` found the resolved similar issue (similarity 0.93) and the answer cites it [I#] |
+| C13 | Cites **past fixes** | 9, 11 | Resolving an issue requires a fix note (+ optional commit/PR link); a later similar issue's summary quotes that fix | ✅ fix note required (`npm run test:dashboard` + 9b Resolve dialog); `npm run test:ai`: the cited past issue carries its fix note and the suggested fix builds on it |
+| C14 | **Removes personal data before any model sees it** | 10, 11 | Unit tests pass; event with email/card/token is stored redacted; the logged AI prompt contains no PII | ✅ `npm run test:pii` 20/20 (SDK + storage); `npm run test:ai`: the stored prompt sent to the model has no email/card/phone, only `[REDACTED:…]` markers |
 | C15 | Dockerised | 12 | `docker compose up` starts api, worker, dashboard, mongo, redis; full demo works | ⬜ |
 
 ---
@@ -74,7 +76,7 @@ Each phase ends with **Done when**. Commit after each phase.
 - Express 5, zod-validated env (`src/config.ts`), `GET /health` with DB ping, 404 + error handler, graceful shutdown.
 
 ### Phase 2: Data models ✅
-- `Project` (apiKey unique), `Issue` (unique `{projectId, fingerprint}`, status, eventCount, firstSeen/lastSeen, `resolution {note, link, resolvedAt, fixedInRelease}`, aiSummary, embedding), `Event` (unique `{projectId, eventId}`, embedded stack frames with `inApp` + `context`, release, environment, **service**, requestId, user, tags, breadcrumbs; TTL 90 d), `LogEntry` (requestId, service, level; TTL 14 d).
+- `Project` (apiKey unique), `Issue` (unique `{projectId, fingerprint}`, status, eventCount, firstSeen/lastSeen, `resolution {note, link, resolvedAt, fixedInRelease}`, `ai` (Phase 11 analysis), embedding), `Event` (unique `{projectId, eventId}`, embedded stack frames with `inApp` + `context`, release, environment, **service**, requestId, user, tags, breadcrumbs; TTL 90 d), `LogEntry` (requestId, service, level; TTL 14 d).
 - Indexes are synced at startup (`autoIndex` off, `syncIndexes()` on connect).
 
 ### Phase 3: Ingestion API + queue (C8, C9) ✅ (verified 2026-12-20)
@@ -192,8 +194,8 @@ Package `tracewise-sdk` in `sdk/` (TypeScript, **ESM only**: Node ≥ 22 can `re
 - **Unit tests** (vitest) for every rule.
 - **Done when:** tests pass; seeded PII is redacted in MongoDB and in the logged prompt.
 
-### Phase 11: AI root-cause analysis (C10–C14)
-- Move `MONGODB_URI` to **Atlas** (M0 free) for Vector Search; create a vector index on `issues.embedding` with `projectId` as a filter field.
+### Phase 11: AI root-cause analysis (C10–C14) ✅ backend (verified 2026-12-20: `npm run test:ai` 18/18 on Atlas + Groq + Voyage; `npm test` 26/26); dashboard AI card ✅ (user click-through 2026-12-20: cause/evidence/fix with source chips [F#]/[L#], source view on click, similar issue, Regenerate)
+- Move `MONGODB_URI` to **Atlas** (M0 free) for Vector Search; create a vector index on `issues.embedding` with `projectId` as a filter field (`npm run ai:index` creates `issue_embedding`: 1024 dims, cosine, filter `projectId`).
 - On new issue: compute embedding of `exceptionType + message + top in-app frames` → store.
 - Similar issues: `$vectorSearch` top 5 in the same project, prefer resolved ones with a `resolution.note`.
 - Prompt built from **scrubbed** inputs only, each with an ID:
@@ -201,7 +203,15 @@ Package `tracewise-sdk` in `sdk/` (TypeScript, **ESM only**: Node ≥ 22 can `re
 - Instruct: every claim must cite IDs; output = likely cause, evidence, suggested fix.
 - **Validate citations server-side** (drop/flag any ID not in the provided sources). Store summary + cited sources on the Issue.
 - Runs as a BullMQ job (on new issue + "Regenerate" button). Log the final prompt in dev to prove no PII.
-- Providers: LLM (e.g. Claude) + embedding model (e.g. Voyage AI); keys in `.env`.
+- Providers: see section 2 (OpenAI-compatible LLM, default Groq; Voyage embeddings); keys only in `backend/.env`. No keys → AI is "off" and everything else works.
+- Built:
+  - `backend/src/ai/`: `embeddings.ts` (Voyage), `llm.ts` (`/chat/completions`, strips `<think>`), `prompt.ts` (pure: sources, system prompt, lenient JSON parse, `checkCitations`), `analyze.ts` (embed → `$vectorSearch` → prompt → model → check → save), `errors.ts` (4xx = permanent, 408/429/5xx = retry).
+  - `ai` BullMQ queue: new issue → job after 5 s (logs arrive first), concurrency 1, 4 attempts with backoff. `POST /api/dashboard/projects/:id/issues/:issueId/ai` = Regenerate.
+  - `Issue.ai` {status pending/done/failed/off, cause, evidence[{text, sources}], fix, confidence, cited sources, similar, droppedCitations, droppedClaims, model}; `Issue.aiPrompt` (hidden) = the exact prompt sent (C14 proof). Prompt printed in the worker terminal in development.
+  - Dashboard: "AI root-cause analysis" card on the issue page; citation chips open the cited frame / log line / past issue.
+  - Tests: `backend` `npm test` (prompt builder + citation check unit tests); `npm run test:ai` (needs Atlas, keys, API + worker): bug A is analysed and resolved with a fix note, a similar bug B with PII in its logs must get an answer citing frames [F#] (C10), logs [L#] (C11), bug A via vector search [I#] (C12) whose text has the fix note (C13), and a stored prompt with no PII (C14).
+- Fix found while testing: if the API started while Redis was down, BullMQ kept its failed start-up forever (every event 503, `/health` 500) even after Redis came back. `src/queues.ts` now creates each API queue on first use and rebuilds it if its start-up failed; `/health` reports `redis: down` instead of crashing.
+- Security note: the Atlas database user has `atlasAdmin` for now; narrow it to `readWrite` on `tracewise` (+ search index rights) before Phase 12.
 - **Done when:** C10, C11, C12, C13, C14 checks pass on the demo.
 
 ### Phase 12: Docker + proof (C8, C15)

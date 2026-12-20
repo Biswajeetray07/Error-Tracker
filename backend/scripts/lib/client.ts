@@ -41,6 +41,7 @@ export class SessionClient {
 
 /** POST to the ingestion API like the SDK will: on 429/503 wait for Retry-After and resend. */
 export async function sdkSend(path: string, apiKey: string, body: object): Promise<number> {
+  let last = "";
   for (let attempt = 0; attempt < 30; attempt++) {
     const res = await fetch(`${BASE_URL}${path}`, {
       method: "POST",
@@ -48,12 +49,18 @@ export async function sdkSend(path: string, apiKey: string, body: object): Promi
       body: JSON.stringify(body),
     });
     if (res.status === 429 || res.status === 503) {
+      last = `${res.status} ${await res.text()}`;
+      // 503 = the API can't reach Redis: say so once, then keep retrying
+      if (res.status === 503 && attempt === 0) console.log("  API answered 503 (is Redis running in WSL?), retrying...");
       await new Promise((r) => setTimeout(r, Number(res.headers.get("retry-after") ?? 1) * 1000));
       continue;
     }
     return res.status;
   }
-  throw new Error("Gave up after 30 retries");
+  throw new Error(
+    `Gave up after 30 retries. Last answer: ${last}.` +
+      (last.startsWith("503") ? " The API cannot reach Redis: start it in WSL, check the API terminal for Redis errors." : ""),
+  );
 }
 
 export async function waitUntil(what: string, condition: () => Promise<boolean> | boolean, timeoutMs = 60_000) {

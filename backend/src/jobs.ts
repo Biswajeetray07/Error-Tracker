@@ -18,6 +18,26 @@ export type LogsJobData = {
   receivedAt: string;
 };
 
+export const AI_QUEUE = "ai";
+
+export type AiJobData = { issueId: string; reason: "new_issue" | "regenerate" };
+
+/** Free AI tiers are rate-limited: retry after 15s, 30s, 60s. */
+export const AI_JOB_OPTIONS = {
+  attempts: 4,
+  backoff: { type: "exponential", delay: 15_000 },
+  removeOnComplete: { age: 3600 },
+  removeOnFail: { age: 7 * 24 * 3600 },
+} as const;
+
+/**
+ * A new issue is analysed once (same job id -> BullMQ ignores a second add).
+ * "Regenerate" gets a fresh id each time.
+ */
+export function aiJobId(issueId: string, reason: AiJobData["reason"]) {
+  return reason === "new_issue" ? `ai_${issueId}` : `ai_${issueId}_${Date.now()}`;
+}
+
 export const ALERTS_QUEUE = "alerts";
 
 export type AlertJobData = { alertId: string };

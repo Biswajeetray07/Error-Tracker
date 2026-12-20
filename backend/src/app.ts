@@ -31,15 +31,19 @@ export function createApp() {
       // stays "down"
     }
 
-    const redis = isRedisReady() ? "up" : "down";
+    let redis: "up" | "down" = isRedisReady() ? "up" : "down";
     let queues = null;
     if (redis === "up") {
       const types = ["waiting", "active", "completed", "failed", "delayed"] as const;
-      const [events, logs] = await Promise.all([
-        eventsQueue.getJobCounts(...types),
-        logsQueue.getJobCounts(...types),
-      ]);
-      queues = { events, logs };
+      try {
+        const [events, logs] = await Promise.all([
+          eventsQueue.get().getJobCounts(...types),
+          logsQueue.get().getJobCounts(...types),
+        ]);
+        queues = { events, logs };
+      } catch {
+        redis = "down"; // connected, but the queues can't use it (yet)
+      }
     }
 
     res.json({ ok: true, db, redis, queues, uptime: Math.round(process.uptime()) });

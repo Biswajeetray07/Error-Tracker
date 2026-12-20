@@ -2,6 +2,54 @@ import { Schema, model, type InferSchemaType } from "mongoose";
 
 export const ISSUE_STATUSES = ["unresolved", "resolved", "ignored"] as const;
 
+/** pending = queued/running, done, failed (see error), off = no AI keys configured */
+export const AI_STATUSES = ["pending", "done", "failed", "off"] as const;
+
+/** One numbered source the model was given: [F1] a stack frame, [L1] a log line, [I1] a similar issue */
+const aiSourceSchema = new Schema(
+  {
+    id: { type: String, required: true },
+    kind: { type: String, enum: ["frame", "log", "issue"], required: true },
+    /** Short title, e.g. "applyCoupon (src/checkout/coupon.ts:13)" */
+    label: String,
+    /** What the model saw (already scrubbed) */
+    text: String,
+    /** frame: index in the event's stack; log: log line _id; issue: issue _id */
+    ref: String,
+  },
+  { _id: false },
+);
+
+const aiSchema = new Schema(
+  {
+    status: { type: String, enum: AI_STATUSES, required: true },
+    /** Likely root cause, with inline citations like [F1] [L3] */
+    cause: String,
+    evidence: { type: [{ _id: false, text: String, sources: [String] }], default: undefined },
+    /** Suggested fix, with inline citations */
+    fix: String,
+    fixSources: { type: [String], default: undefined },
+    confidence: { type: String, enum: ["low", "medium", "high"] },
+    /** The sources the answer cites (the dashboard shows them when a citation is clicked) */
+    sources: { type: [aiSourceSchema], default: undefined },
+    /** How many sources of each kind were given */
+    inputs: { frames: Number, logs: Number, issues: Number },
+    /** Vector search results (similar issues in this project) */
+    similar: { type: [{ _id: false, issueId: String, title: String, status: String, score: Number }], default: undefined },
+    /** Citations the model invented (not among the sources): removed from the text */
+    droppedCitations: { type: [String], default: undefined },
+    /** Statements without any valid citation: removed */
+    droppedClaims: Number,
+    model: String,
+    /** The event (MongoDB _id) whose stack and logs were analysed */
+    eventId: String,
+    error: String,
+    requestedAt: Date,
+    generatedAt: Date,
+  },
+  { _id: false },
+);
+
 /** A group of identical errors. Many Events -> one Issue, matched by fingerprint. */
 const issueSchema = new Schema(
   {
@@ -38,9 +86,11 @@ const issueSchema = new Schema(
       ),
       default: undefined,
     },
-    /** AI root-cause summary (Phase 11) */
-    aiSummary: String,
-    /** Vector for "similar past issues" search (Phase 11). Not returned by default. */
+    /** AI root-cause analysis (Phase 11), shown on the issue page */
+    ai: { type: aiSchema, default: undefined },
+    /** The exact prompt sent to the model (proof that it has no personal data). Not returned by default. */
+    aiPrompt: { type: String, select: false },
+    /** Voyage embedding (1024 numbers) for "similar past issues" vector search. Not returned by default. */
     embedding: { type: [Number], select: false, default: undefined },
   },
   { timestamps: true },

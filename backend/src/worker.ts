@@ -6,15 +6,21 @@
 //
 // You can run several workers at once (more terminals / containers); the
 // unique indexes + transactions keep the results correct.
-import { Queue, Worker } from "bullmq";
+import { Queue, UnrecoverableError, Worker } from "bullmq";
 import { Redis } from "ioredis";
-import { config } from "./config.js";
+import { analyzeIssue, markAiFailed, markAiPending } from "./ai/analyze.js";
+import { PermanentAiError } from "./ai/errors.js";
+import { aiConfig, config } from "./config.js";
 import { assertReplicaSet, connectDB, disconnectDB } from "./db.js";
 import {
+  AI_JOB_OPTIONS,
+  AI_QUEUE,
   ALERTS_QUEUE,
   EVENTS_QUEUE,
   LOGS_QUEUE,
+  aiJobId,
   alertJobId,
+  type AiJobData,
   type AlertJobData,
   type EventJobData,
   type LogsJobData,
@@ -81,6 +87,31 @@ async function main() {
     { connection, concurrency: 5 },
   );
 
+  // --- AI root-cause analysis (Phase 11) ----------------------------------------
+  // One at a time: free AI tiers allow only a few requests per minute.
+  const aiQueue = new Queue<AiJobData>(AI_QUEUE, { connection, defaultJobOptions: AI_JOB_OPTIONS });
+  const aiEnabled = aiConfig.summaries || aiConfig.embeddings;
+
+  async function queueAi(issueId: string) {
+    await markAiPending(issueId);
+    // Wait 5 s: the logs of the crashing request are sent every 2 s and should be stored first
+    await aiQueue.add("analyze", { issueId, reason: "new_issue" }, { jobId: aiJobId(issueId, "new_issue"), delay: 5000 });
+  }
+
+  const aiWorker = new Worker<AiJobData, string>(
+    AI_QUEUE,
+    async (job) => {
+      try {
+        return await analyzeIssue(job.data.issueId);
+      } catch (err) {
+        // Wrong key, unknown model...: retrying cannot help
+        if (err instanceof PermanentAiError) throw new UnrecoverableError(err.message);
+        throw err;
+      }
+    },
+    { connection, concurrency: 1 },
+  );
+
   // Outbox sweeper: alerts saved with their issue but never queued (e.g. the
   // worker crashed right after the transaction) are picked up here.
   let sweeping = false;
@@ -116,7 +147,12 @@ async function main() {
 
   eventsWorker.on("completed", (_job, result) => {
     counts[result.outcome]++;
-    if (result.outcome === "new_issue") console.log(`New issue ${result.issueId}`);
+    if (result.outcome === "new_issue") {
+      console.log(`New issue ${result.issueId}`);
+      if (aiEnabled) {
+        queueAi(result.issueId).catch((err) => console.error(`Could not queue AI analysis: ${err.message}`));
+      }
+    }
     if (result.outcome === "regression") console.log(`Regression: issue ${result.issueId} reopened`);
     if (result.alertId) {
       // If this fails (Redis hiccup), the sweeper queues it within ~30 s.
@@ -153,6 +189,17 @@ async function main() {
     }
   });
 
+  aiWorker.on("completed", (job, result) => {
+    if (result === "done") console.log(`AI analysis done for issue ${job.data.issueId}`);
+  });
+  aiWorker.on("failed", (job, err) => {
+    if (!job) return;
+    const maxAttempts = job.opts.attempts ?? 1;
+    const final = err instanceof UnrecoverableError || err.name === "UnrecoverableError" || job.attemptsMade >= maxAttempts;
+    console.error(`AI analysis of issue ${job.data.issueId} failed (attempt ${job.attemptsMade}/${maxAttempts}): ${err.message}`);
+    if (final) markAiFailed(job.data.issueId, err.message).catch(() => {});
+  });
+
   let lastError = "";
   const onWorkerError = (err: Error) => {
     if (err.message !== lastError) console.error(`Worker error: ${err.message}`);
@@ -162,6 +209,8 @@ async function main() {
   logsWorker.on("error", onWorkerError);
   alertsWorker.on("error", onWorkerError);
   alertsQueue.on("error", onWorkerError);
+  aiWorker.on("error", onWorkerError);
+  aiQueue.on("error", onWorkerError);
 
   const STATS_EVERY_MS = 5000;
   const stats = setInterval(() => {
@@ -183,7 +232,11 @@ async function main() {
   console.log(
     `Worker listening on queues "${EVENTS_QUEUE}" ` +
       `(batches of up to ${config.WORKER_BATCH_SIZE}, max wait ${config.WORKER_BATCH_WAIT_MS} ms), ` +
-      `"${LOGS_QUEUE}" and "${ALERTS_QUEUE}"`,
+      `"${LOGS_QUEUE}", "${ALERTS_QUEUE}" and "${AI_QUEUE}"`,
+  );
+  console.log(
+    `AI: summaries ${aiConfig.summaries ? `on (${config.LLM_MODEL})` : "off (set LLM_API_KEY + LLM_MODEL)"}, ` +
+      `similar issues ${aiConfig.embeddings ? `on (${config.EMBEDDING_MODEL})` : "off (set VOYAGE_API_KEY)"}`,
   );
 
   // --- Shutdown: finish the jobs in hand, then exit --------------------------
@@ -191,10 +244,10 @@ async function main() {
     console.log(`${signal} received, finishing current jobs...`);
     clearInterval(stats);
     clearInterval(sweeper);
-    const closing = Promise.all([eventsWorker.close(), logsWorker.close(), alertsWorker.close()]);
+    const closing = Promise.all([eventsWorker.close(), logsWorker.close(), alertsWorker.close(), aiWorker.close()]);
     await batcher.flush(); // write the partly filled batch so those jobs complete
     await closing;
-    await alertsQueue.close();
+    await Promise.all([alertsQueue.close(), aiQueue.close()]);
     connection.disconnect();
     await disconnectDB();
     process.exit(0);
