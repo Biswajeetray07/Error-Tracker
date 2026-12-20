@@ -1,3 +1,4 @@
+import { scrubLog } from "tracewise-sdk/scrub";
 import { LogEntryModel } from "../models/index.js";
 import type { LogsJobData } from "../jobs.js";
 
@@ -22,7 +23,9 @@ function isOnlyDuplicateKeyErrors(err: unknown): boolean {
 export async function processLogs(jobId: string, data: LogsJobData): Promise<number> {
   const receivedAt = new Date(data.receivedAt);
 
-  const docs = data.logs.map((log, i) => {
+  const docs = data.logs.map((raw, i) => {
+    // Remove personal data before storing (see process-events.ts)
+    const log = scrubLog(raw);
     const sentAt = new Date(log.timestamp);
     return {
       _id: `${jobId}:${i}`,

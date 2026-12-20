@@ -8,6 +8,7 @@
 // as breadcrumbs. Calls to your own backend carry an x-request-id, so a browser
 // error can be shown next to the backend logs of the request that caused it.
 import { debugLog, sdkWarn, setDebug } from "../internal-log.js";
+import { scrubEvent } from "../scrub.js";
 import { Transport } from "../transport.js";
 import type { Breadcrumb, EventPayload, LogLevel, User } from "../types.js";
 import {
@@ -155,7 +156,8 @@ function send(eventId: string, type: string, message: string, stack: string | un
     tags,
     breadcrumbs: getBreadcrumbs(),
   };
-  s.transport.send("event", "/api/v1/events", payload);
+  // Personal data (emails, cards, tokens, ...) is removed BEFORE it leaves the page
+  s.transport.send("event", "/api/v1/events", scrubEvent(payload));
   debugLog(`Captured ${type}: ${message} (${eventId})`);
 }
 

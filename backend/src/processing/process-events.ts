@@ -1,4 +1,5 @@
 import mongoose, { Types, type ClientSession } from "mongoose";
+import { scrubEvent } from "tracewise-sdk/scrub";
 import { AlertModel, EventModel, IssueModel } from "../models/index.js";
 import type { EventJobData } from "../jobs.js";
 import { computeFingerprint, type Fingerprint } from "./fingerprint.js";
@@ -32,7 +33,10 @@ type IssueState = {
   resolution?: { fixedInRelease?: string | null } | null;
 };
 
-function prepare(data: EventJobData): Prepared {
+function prepare(raw: EventJobData): Prepared {
+  // Remove personal data BEFORE anything is stored or grouped. The SDK already
+  // does this, but an old or third-party client might not: never trust it.
+  const data: EventJobData = { ...raw, event: scrubEvent(raw.event) };
   const fp = computeFingerprint(data.event);
   const receivedAt = new Date(data.receivedAt);
   const sentAt = new Date(data.event.timestamp);

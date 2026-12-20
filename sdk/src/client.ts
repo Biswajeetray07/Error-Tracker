@@ -5,6 +5,7 @@ import { patchConsole } from "./console.js";
 import { currentContext, type RequestContext } from "./context.js";
 import { debugLog, originalConsole, sdkWarn, setDebug } from "./internal-log.js";
 import { patchFetch, patchHttp } from "./propagation.js";
+import { scrubEvent, scrubLog } from "./scrub.js";
 import { parseStack } from "./stack.js";
 import { Transport } from "./transport.js";
 import type { EventPayload, LogLevel, LogLine, TracewiseOptions, User } from "./types.js";
@@ -139,7 +140,8 @@ function sendEvent(eventId: string, type: string, message: string, stack: string
   };
 
   flushLogs(); // the logs leading up to the crash go out first
-  s.transport.send("event", "/api/v1/events", payload);
+  // Personal data (emails, cards, tokens, ...) is removed BEFORE it leaves the app
+  s.transport.send("event", "/api/v1/events", scrubEvent(payload));
   debugLog(`Captured ${type}: ${message} (${eventId})`);
 }
 
@@ -214,7 +216,7 @@ function flushLogs() {
   logBuffer = [];
   // batchId: if the response is lost and the batch is re-sent, the server stores it once
   for (let i = 0; i < logs.length; i += 500) {
-    state.transport.send("logs", "/api/v1/logs", { batchId: randomUUID(), logs: logs.slice(i, i + 500) });
+    state.transport.send("logs", "/api/v1/logs", { batchId: randomUUID(), logs: logs.slice(i, i + 500).map(scrubLog) });
   }
 }
 

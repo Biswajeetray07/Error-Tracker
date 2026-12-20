@@ -1,7 +1,7 @@
 {
   // Browser SDK: browser (DOM) types, no Node types. It also compiles the
   // shared files it imports (../transport.ts, ../url.ts, ../internal-log.ts,
-  // ../types.ts), which proves they use nothing Node-only.
+  // ../types.ts, ../scrub.ts), which proves they use nothing Node-only.
   "compilerOptions": {
     "target": "es2022",
     "lib": ["es2022", "dom", "dom.iterable"],

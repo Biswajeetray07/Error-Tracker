@@ -42,20 +42,20 @@
 
 | # | Claim | Phase(s) | Acceptance check (must pass) | Status |
 |---|---|---|---|---|
-| C1 | Drop-in SDK for **Node** apps | 6 | `npm i` the SDK into demo-app, 3-line `init()`, an uncaught exception appears in the dashboard | 🟡 SDK ✅ (`npm run test:sdk`: route + async errors captured and stored); "appears in the dashboard" in Phase 9b |
-| C2 | Drop-in SDK for **browser** apps | 7 | Script/package in a demo web page; a thrown error appears in the dashboard | 🟡 SDK ✅ (`npm run test:browser`: real click → error stored with breadcrumbs, linked to backend crash + logs); "appears in the dashboard" in Phase 9b |
-| C3 | Captures **logs leading up to** the crash | 5, 6 | Issue detail shows the last ≤50 log lines before the crash | 🟡 backend ✅ (`npm run test:correlation`) + SDK ✅ (`npm run test:sdk`); shown in issue detail in Phase 9b |
+| C1 | Drop-in SDK for **Node** apps | 6 | `npm i` the SDK into demo-app, 3-line `init()`, an uncaught exception appears in the dashboard | ✅ SDK (`npm run test:sdk`: route + async errors captured and stored) + dashboard (9b: the demo's `applyCoupon` TypeError listed and opened) |
+| C2 | Drop-in SDK for **browser** apps | 7 | Script/package in a demo web page; a thrown error appears in the dashboard | ✅ SDK (`npm run test:browser`) + dashboard (9b: "Checkout failed with 502" opened with its breadcrumbs and backend logs) |
+| C3 | Captures **logs leading up to** the crash | 5, 6 | Issue detail shows the last ≤50 log lines before the crash | ✅ backend (`npm run test:correlation`) + SDK (`npm run test:sdk`) + dashboard (9b: "This request (6)" logs with a "crash here" marker) |
 | C4 | **Groups duplicates** by stack-trace fingerprinting | 4 | 1,000 events, same stack, different eventIds → **1 issue, eventCount = 1000**; same stack with shifted line numbers → still 1 issue; different function → new issue | ✅ `npm run test:grouping` |
-| C5 | **Correlates errors + logs across services** by request ID | 5, 6 | demo `api` → `payments` (two processes). A crash in `payments` shows logs from **both** services with the same requestId | ✅ backend (`npm run test:correlation`) + real 2-service demo with SDK (`npm run test:sdk`: logs from api + payments under one requestId); dashboard view in Phase 9b |
+| C5 | **Correlates errors + logs across services** by request ID | 5, 6 | demo `api` → `payments` (two processes). A crash in `payments` shows logs from **both** services with the same requestId | ✅ backend (`npm run test:correlation`) + real 2-service demo with SDK (`npm run test:sdk`: logs from api + payments under one requestId) + dashboard (9b: browser error shows api + payments logs of the same request) |
 | C6 | **Alerts once per issue** | 8 | 5,000-event burst → **exactly 1** webhook alert. Resolve → same error recurs → **exactly 1** more (regression) | ✅ `npm run test:alerts` (11/11) |
-| C7 | Context: **release, user, prior actions** | 6, 7, 9 | Issue/event view shows release, environment, user, and breadcrumbs (clicks, navigation, fetches, console) | 🟡 Node + browser SDKs send, stored ✅ (`npm run test:sdk`, `npm run test:browser`: release, environment, user, clicks, navigation, fetch, console); view Phase 9b |
+| C7 | Context: **release, user, prior actions** | 6, 7, 9 | Issue/event view shows release, environment, user, and breadcrumbs (clicks, navigation, fetches, console) | ✅ Node + browser SDKs send, stored (`npm run test:sdk`, `npm run test:browser`) + dashboard (9b: release, environment, user, request ID, tags, click → navigation → console → fetch breadcrumbs) |
 | C8 | **Queue-based ingestion** absorbs bursts | 3, 12 | API returns `202` without touching MongoDB; burst test: API stays responsive while worker drains the queue | 🟡 API side ✅; worker drains 1,000 in 1.8 s after last send; final measurement Phase 12 |
 | C9 | **Idempotent writes** | 3, 4 | Same eventId sent 5× → **1 event, eventCount = 1** (BullMQ jobId dedupe + unique `{projectId,eventId}` index) | ✅ queue layer (5× → 1 job) + DB layer (in-batch, later batch, 2 workers racing) |
 | C10 | AI summary **cites source lines** | 6, 11 | Summary contains citations that point at real stack frames with code context | 🟡 code context ✅ (`npm run test:sdk`: crashing line in `frame.context`); AI citations Phase 11 |
 | C11 | AI summary **cites logs** | 11 | Summary cites specific correlated log lines | ⬜ |
 | C12 | AI summary cites **similar past issues** via **vector search** | 11 | `$vectorSearch` on `issues.embedding` returns related issues; summary cites them | ⬜ |
-| C13 | Cites **past fixes** | 9, 11 | Resolving an issue requires a fix note (+ optional commit/PR link); a later similar issue's summary quotes that fix | ⬜ |
-| C14 | **Removes personal data before any model sees it** | 10, 11 | Unit tests pass; event with email/card/token is stored redacted; the logged AI prompt contains no PII | ⬜ |
+| C13 | Cites **past fixes** | 9, 11 | Resolving an issue requires a fix note (+ optional commit/PR link); a later similar issue's summary quotes that fix | 🟡 fix note required ✅ (`npm run test:dashboard` + 9b Resolve dialog); AI quoting it in Phase 11 |
+| C14 | **Removes personal data before any model sees it** | 10, 11 | Unit tests pass; event with email/card/token is stored redacted; the logged AI prompt contains no PII | 🟡 SDK + storage ✅ (`npm run test:pii` 20/20: PII sent to the API is not in MongoDB; `sdk` tests: Node SDK sends only scrubbed data); "the logged AI prompt contains no PII" in Phase 11 |
 | C15 | Dockerised | 12 | `docker compose up` starts api, worker, dashboard, mongo, redis; full demo works | ⬜ |
 
 ---
@@ -165,8 +165,10 @@ Package `tracewise-sdk` in `sdk/` (TypeScript, **ESM only**: Node ≥ 22 can `re
 - Issues now also record `services` and `environments` (for the filters).
 - `npm run claim:demo -- <email>` gives the pre-login "Demo App" project to an account.
 
-**9b. Frontend**
-- React + Vite + TS in `dashboard/`. Vite dev proxy `/api` → `http://localhost:4000` (same origin: cookie works, no CORS).
+**9b. Frontend** ✅ (2026-12-20: user's click-through: projects → Demo App issues list → browser error detail with breadcrumbs + api/payments logs → Resolve with fix note → Reopen. Other-account 404 is checked by `npm run test:dashboard`; the user moved on without reporting Settings / Log out / second-account screens)
+- Bugs found in the click-through: (1) issues stored before 9a have no `services`/`environments` and `.lean()` skips schema defaults → the list crashed (blank page). Fixed: the API fills in empty lists (`issueView`), and an `ErrorBoundary` around every page shows "This page crashed" instead of a blank screen. (2) A reopened issue said "it came back" even when reopened by hand; it now says which (new event after the fix vs. reopened by hand).
+- React 19 + Vite + TS + Tailwind 4 in **`frontend/`** (the user's Vite React-TS scaffold, kept). `react-router` for URLs. Vite dev proxy `/api` → `http://localhost:4000` (same origin: cookie works, no CORS), port 5173 = `DASHBOARD_URL` (alert links open `/projects/:id/issues/:issueId`).
+- Built: login / signup (return to the page you came from), session check via `/api/auth/me`, any 401 → back to login; projects list (open-issue counts) + create (→ straight to setup); issues list (status tabs, service/release/environment dropdowns from the API, title search, sort, paging; all in the URL); issue detail (status, counts, first/last seen, resolution note, Resolve dialog with required fix note + link + fixed-in release, Ignore, Reopen; selected event: release/environment/service/platform/user/request ID/tags; stack trace with app frames + source lines and the crashing line highlighted, library frames folded; logs: "this request" across services with a crash marker + "before the crash"; breadcrumbs timeline ending in the error; events list with paging; seen-in services/releases/environments; alert history); settings (API key show/copy/rotate, Node + browser setup snippets with the real key, webhook save/remove + "Send test alert", rename); "Project not found" for projects of other accounts (backend 404).
 - Pages:
   - Projects: create project, show/rotate API key, SDK snippet.
   - Project settings → Alerts: alert webhook URL (Discord/Slack) + "Send test alert" button (needed so C6 is configurable from the UI, not only .env).
@@ -175,8 +177,15 @@ Package `tracewise-sdk` in `sdk/` (TypeScript, **ESM only**: Node ≥ 22 can `re
   - Actions: **Resolve (requires fix note + optional commit/PR link + fixed-in release)**, Ignore, Reopen.
 - **Done when:** full click-through works logged in; another user cannot see your project (404).
 
-### Phase 10: PII scrubbing (C14)
-- One shared scrubber module used by **SDK (before send)**, **worker (before storage)**, and **AI step (before prompt)**.
+### Phase 10: PII scrubbing (C14) ✅ (verified 2026-12-20: `npm run test:pii` 20/20; `npm run test:sdk` still 24/24)
+- Verified: event + logs full of PII sent straight to the API (bypassing the SDK) → nothing of it in the stored event, issue title, logs or event context; source lines, stack frame, user id, request ID and cross-service correlation kept.
+- `sdk` `npm test` first run 51/52: the 1 failure was the test itself. The SDK sends the source lines around the crash (lines of the test file), and the test's own `not.toContain("4242 4242")` line was among them (8 digits is correctly not a card). Fixed by building the test's PII at runtime; the same output showed the email and card in those source lines were already redacted.
+- Built: **`sdk/src/scrub.ts`**, exported as **`tracewise-sdk/scrub`**. The backend depends on the SDK package (`"tracewise-sdk": "file:../sdk"`), so it is literally the same code everywhere: Node SDK (events + log batches before sending), browser SDK (events before sending), worker (`prepare()` in `process-events.ts` before fingerprinting/storage, `process-logs.ts` before storage), and the Phase 11 prompt builder. No Node-only code (compiled by the browser tsconfig too).
+  - Keys: case/separator-insensitive; long names match inside a key (`accessToken`, `x-api-key`, `set-cookie`, `sessionId`), short ones only exactly (`ssn`, `cvv`, `card`, `pin`, `pwd`, `auth`: so `className`, `discard` are safe). The whole value → `[REDACTED:<key>]`, at any depth (max 10, so circular objects stop).
+  - Text: `password = "…"` / `"apiKey": "…"` / `token=…` (name kept, value hidden; `token === x` in code untouched), `Bearer …`, JWT, email, card (13–19 digits starting 2–6, spaces/dashes allowed, **Luhn**), phone (`+` international or `(555) 123-4567` / `555-123-4567` shapes only, so ids and Unix timestamps are not phones), IPv4.
+  - Kept on purpose: eventId, requestId, service, release, file/function/line (grouping and correlation need them). User → `{ id }` only.
+  - Tests: `sdk` `npm test` (`scrub.test.ts`: every rule + false positives; `scrub-send.test.ts`: a fake server receives only scrubbed events/logs from the Node SDK). Backend `npm run test:pii`: event + logs full of PII sent **bypassing the SDK** → MongoDB, the issue title and the event context contain none of it; stack, request ID and correlation still work.
+- (Spec) One shared scrubber module used by **SDK (before send)**, **worker (before storage)**, and **AI step (before prompt)**.
 - Key denylist (case-insensitive, nested): password, passwd, secret, token, apiKey, authorization, cookie, set-cookie, session, ssn, card, cvv.
 - Value patterns: email, phone, credit card (with Luhn check), JWT, `Bearer …`, IPv4. Replace with `[REDACTED:<type>]`.
 - Applies to: message, stack frame context, log messages/attributes, breadcrumbs, user (keep only id), headers, tags.
@@ -196,6 +205,7 @@ Package `tracewise-sdk` in `sdk/` (TypeScript, **ESM only**: Node ≥ 22 can `re
 - **Done when:** C10, C11, C12, C13, C14 checks pass on the demo.
 
 ### Phase 12: Docker + proof (C8, C15)
+- Note: the backend image needs the `sdk/` folder too (backend depends on `tracewise-sdk` for the scrubber, Phase 10): build it from the repo root and run `npm run build` in `sdk/` first.
 - Dockerfiles: api, worker, dashboard. `docker-compose.yml`: api, worker, dashboard, redis, mongo (`mongodb/mongodb-atlas-local` for local vector search).
 - **Burst test script:** send N events (e.g. 10,000, same stack, unique eventIds) + resend a subset with the same eventIds. Record: ingest rate, API p95 latency, queue drain time, issue count, eventCount, duplicates, alerts sent.
 - README: architecture diagram, setup, SDK usage, screenshots/GIF, **measured** numbers.
