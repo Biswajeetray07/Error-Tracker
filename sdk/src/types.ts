@@ -1,5 +1,6 @@
 // Shapes sent to the Tracewise ingestion API. They match
 // backend/src/ingest/schemas.ts exactly: change both together.
+// Shared by the Node and browser SDKs: types only, no imports.
 
 export type LogLevel = "debug" | "info" | "warn" | "error";
 
@@ -59,7 +60,7 @@ export interface User {
 export interface EventPayload {
   eventId: string;
   timestamp: string;
-  platform: "node";
+  platform: "node" | "browser";
   exception: { type: string; message: string };
   stacktrace: Frame[];
   release?: string;

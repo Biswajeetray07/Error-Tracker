@@ -6,12 +6,16 @@ import { eventsQueue, logsQueue } from "./queues.js";
 import { ingestRouter } from "./routes/ingest.js";
 import { dashboardRouter } from "./routes/dashboard.js";
 import { authRouter } from "./routes/auth.js";
+import { ingestCors } from "./middleware/ingest-cors.js";
 
 // The app is built here and started in server.ts, so tests can import the app
 // without opening a port.
 export function createApp() {
   const app = express();
 
+  // Before the body parser, so even a "bad JSON" answer carries CORS headers
+  // and the browser SDK can read it.
+  app.use("/api/v1", ingestCors);
   app.use(express.json({ limit: "1mb" }));
 
   // Liveness + dependency check. Always 200 if the process is up; the fields

@@ -1,6 +1,9 @@
 // "api" service (port 5001): the public entry point. POST /checkout calls the
 // payments service, which crashes. The SDK passes the request ID along, so
 // Tracewise can show the logs of BOTH services for that one request.
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import express from "express";
 import Tracewise from "tracewise-sdk";
 import { startTracewise } from "./tracewise.js";
@@ -14,17 +17,31 @@ const app = express();
 app.use(express.json());
 app.use(Tracewise.requestHandler());
 
-app.get("/", (_req, res) => {
-  res.type("text").send(
-    [
-      "Tracewise demo api. Try:",
-      "  POST /checkout        api -> payments, payments crashes (cross-service)",
-      "  GET  /crash/sync      error thrown in a route",
-      "  GET  /crash/async     error in an async route",
-      "  GET  /crash/uncaught  uncaught exception: reported, then this process exits",
-    ].join("\n"),
-  );
+// --- The demo web page (browser SDK) -------------------------------------------
+// Page: http://localhost:5001. It sends its errors to Tracewise (another
+// origin, port 4000), which is what the CORS setup on /api/v1 is for.
+const publicDir = fileURLToPath(new URL("../public/", import.meta.url));
+// sdk/dist (resolved through the installed package, so it is the built SDK)
+const sdkDist = path.dirname(path.dirname(fileURLToPath(import.meta.resolve("tracewise-sdk/browser"))));
+const pageTemplate = readFileSync(path.join(publicDir, "index.html"), "utf8");
+
+app.get(["/", "/cart"], (_req, res) => {
+  // The API key is write-only, so it may be visible in the page.
+  const config = {
+    apiKey: process.env["TRACEWISE_API_KEY"],
+    endpoint: process.env["TRACEWISE_ENDPOINT"] ?? "http://localhost:4000",
+    release: process.env["WEB_RELEASE"] ?? "shop-web@1.0.0",
+  };
+  // "<" escaped so a value can never close the <script> tag
+  res.type("html").send(pageTemplate.replace("__TRACEWISE_CONFIG__", JSON.stringify(config).replace(/</g, "\\u003c")));
 });
+app.use("/tracewise", express.static(sdkDist));
+app.use(express.static(publicDir, { index: false }));
+
+// Backend-only crash routes (no page needed):
+//   GET /crash/sync      error thrown in a route
+//   GET /crash/async     error in an async route
+//   GET /crash/uncaught  uncaught exception: reported, then this process exits
 
 app.post("/checkout", async (req, res) => {
   const userId = req.body?.userId ?? "user_42";

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { Router, type Response } from "express";
+import express, { Router, type Response } from "express";
 import { apiKeyAuth } from "../middleware/api-key-auth.js";
 import { projectRateLimit } from "../middleware/rate-limit.js";
 import { EventPayloadSchema, LogsPayloadSchema, formatIssues } from "../ingest/schemas.js";
@@ -15,6 +15,10 @@ import { eventJobId, eventsQueue, logsQueue } from "../queues.js";
  */
 export const ingestRouter = Router();
 
+// The browser SDK sends JSON as text/plain: that keeps it a "simple" CORS
+// request (no preflight round trip, works with sendBeacon on page unload).
+// application/json bodies are already parsed by the app-wide parser.
+ingestRouter.use(express.json({ type: "text/plain", limit: "1mb" }));
 ingestRouter.use(apiKeyAuth, projectRateLimit);
 
 function queueUnavailable(res: Response, err: unknown) {

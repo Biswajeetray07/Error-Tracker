@@ -1,7 +1,7 @@
 {
   "name": "tracewise-sdk",
   "version": "0.1.0",
-  "description": "Tracewise SDK for Node.js: captures crashes with the logs that led to them",
+  "description": "Tracewise SDK for Node.js and browsers: captures crashes with the logs and actions that led to them",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -9,6 +9,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./browser": {
+      "types": "./dist/browser/index.d.ts",
+      "default": "./dist/browser/index.js"
     }
   },
   "files": [
@@ -18,13 +22,14 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
-    "typecheck": "tsc --noEmit",
+    "build": "tsc -p tsconfig.build.json && tsc -p src/browser/tsconfig.build.json",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p src/browser/tsconfig.json",
     "test": "vitest run"
   },
   "license": "ISC",
   "devDependencies": {
     "@types/node": "^26.6.12",
+    "happy-dom": "^21.0.4",
     "typescript": "^7.1.2",
     "vitest": "^5.1.2"
   }

@@ -18,9 +18,13 @@ export function forgetApiKey(apiKey: string) {
 }
 
 export async function apiKeyAuth(req: Request, res: Response, next: NextFunction) {
-  const apiKey = req.header("x-api-key");
+  // Header for servers. `?key=` for browsers: a custom header would force a
+  // CORS preflight on every send, and navigator.sendBeacon cannot set headers.
+  // The key is write-only and already public in the page, so the URL is fine.
+  const queryKey = req.query["key"];
+  const apiKey = req.header("x-api-key") ?? (typeof queryKey === "string" ? queryKey : undefined);
   if (!apiKey) {
-    res.status(401).json({ error: "Missing x-api-key header" });
+    res.status(401).json({ error: "Missing API key (x-api-key header or ?key=)" });
     return;
   }
 

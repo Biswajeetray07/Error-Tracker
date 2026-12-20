@@ -1,3 +1,4 @@
+// Shared by the Node and browser SDKs: no Node-only imports here.
 import { debugLog, sdkWarn } from "./internal-log.js";
 
 // Saved when the module loads, before init() wraps fetch to add request IDs:
@@ -13,7 +14,18 @@ export interface TransportOptions {
   maxAttempts?: number;
   /** Per-request timeout. Default 10 s. */
   timeoutMs?: number;
+  /**
+   * "header" (Node, default): `x-api-key` header + JSON content type.
+   * "query" (browser): `?key=` + a text/plain body. That is a CORS "simple"
+   * request: no preflight round trip, and it also works with sendBeacon.
+   */
+  apiKeyIn?: "header" | "query";
+  /** Browser: let a request finish even if the page is being closed. */
+  keepalive?: boolean;
 }
+
+/** Browsers refuse keepalive requests over 64 KiB (all in flight together) */
+const KEEPALIVE_MAX_BYTES = 60_000;
 
 type Kind = "event" | "logs";
 
@@ -99,6 +111,31 @@ export class Transport {
     });
   }
 
+  /**
+   * The page is closing: hand every item not already in flight to `beacon`
+   * (navigator.sendBeacon), which the browser delivers after the page is gone.
+   * No retries are possible then. Returns how many were handed over.
+   */
+  sendAllWithBeacon(beacon: (url: string, body: string) => boolean): number {
+    let handed = 0;
+    for (let i = this.sending ? 1 : 0; i < this.queue.length; ) {
+      const item = this.queue[i]!;
+      if (beacon(this.urlFor(item.path), item.body)) {
+        this.queue.splice(i, 1);
+        handed++;
+      } else {
+        i++;
+      }
+    }
+    return handed;
+  }
+
+  private urlFor(path: string): string {
+    return this.options.apiKeyIn === "query"
+      ? `${this.endpoint}${path}?key=${encodeURIComponent(this.options.apiKey)}`
+      : `${this.endpoint}${path}`;
+  }
+
   /** Queue full (server down for a long time): drop the oldest logs first, events last. */
   private dropOne() {
     // Index 0 may be in flight right now, so never drop it.
@@ -136,13 +173,18 @@ export class Transport {
   }
 
   private async post(item: Item): Promise<Outcome> {
+    const inQuery = this.options.apiKeyIn === "query";
     let res: Response;
     try {
-      res = await nativeFetch(`${this.endpoint}${item.path}`, {
+      res = await nativeFetch(this.urlFor(item.path), {
         method: "POST",
-        headers: { "content-type": "application/json", "x-api-key": this.options.apiKey },
+        headers: inQuery
+          ? { "content-type": "text/plain;charset=UTF-8" }
+          : { "content-type": "application/json", "x-api-key": this.options.apiKey },
         body: item.body,
-        signal: AbortSignal.timeout(this.timeoutMs),
+        // AbortSignal.timeout is missing in older browsers (Safari < 16): then no timeout
+        ...(typeof AbortSignal.timeout === "function" ? { signal: AbortSignal.timeout(this.timeoutMs) } : {}),
+        ...(this.options.keepalive && byteLength(item.body) <= KEEPALIVE_MAX_BYTES ? { keepalive: true } : {}),
       });
     } catch (err) {
       debugLog(`Network error sending ${item.kind}:`, err instanceof Error ? err.message : err);
@@ -185,7 +227,17 @@ export function parseRetryAfter(value: string | null): number | undefined {
   return Math.min(60_000, Math.max(0, ms));
 }
 
-/** unref: a pending retry does not keep a finished script running (flush() does, while asked to) */
+function byteLength(text: string): number {
+  return new TextEncoder().encode(text).length;
+}
+
+/**
+ * In Node, unref: a pending retry does not keep a finished script running
+ * (flush() does, while asked to). Browsers have no unref (timers are numbers).
+ */
 function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms).unref());
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms) as unknown as { unref?: () => void };
+    timer.unref?.();
+  });
 }

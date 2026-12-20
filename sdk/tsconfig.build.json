@@ -1,4 +1,5 @@
 {
   "extends": "./tsconfig.json",
-  "exclude": ["src/**/*.test.ts"]
+  // "exclude" replaces the parent's list, so src/browser is repeated here
+  "exclude": ["src/**/*.test.ts", "src/browser"]
 }

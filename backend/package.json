@@ -15,6 +15,7 @@
     "test:alerts": "tsx scripts/test-alerts.ts",
     "test:dashboard": "tsx scripts/test-dashboard-api.ts",
     "test:sdk": "tsx scripts/test-sdk-e2e.ts",
+    "test:browser": "tsx scripts/test-browser-sdk.ts",
     "set:webhook": "tsx scripts/set-webhook.ts",
     "claim:demo": "tsx scripts/claim-demo.ts"
   },

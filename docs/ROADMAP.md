@@ -33,7 +33,7 @@
 | Queue | **BullMQ on Redis** (Redis via WSL Ubuntu until Docker) | Burst absorption, retries |
 | Frontend | **React + Vite + TypeScript** | |
 | Docker | **Last phase only** (Phase 12) | Build the full site first |
-| API keys | **SDK keys are write-only** (`/api/v1`: send events/logs). Reading is only via `/api/dashboard` with user login (Phase 9); until then dashboard routes work in development only | SDK keys are visible inside browser apps |
+| API keys | **SDK keys are write-only** (`/api/v1`: send events/logs). Reading is only via `/api/dashboard` with user login (Phase 9). Sent as `x-api-key` (Node) or `?key=` (browser, Phase 7). **CORS `*` on `/api/v1` only**; no CORS on `/api/auth` / `/api/dashboard` | SDK keys are visible inside browser apps, so they must never be able to read data |
 | Language | TypeScript everywhere (backend, SDK, dashboard) | |
 
 ---
@@ -112,7 +112,7 @@ Each phase ends with **Done when**. Commit after each phase.
   - plus the last N logs from the same service before the crash (for crashes with no requestId).
 - **Done when:** an event with requestId X returns logs from two different `service` values.
 
-### Phase 6: Node SDK (C1, C3, C5, C7, C10) ✅ e2e verified 2026-12-20 (`npm run test:sdk` 24/24); SDK unit re-run after the http.get fix still to be confirmed
+### Phase 6: Node SDK (C1, C3, C5, C7, C10) ✅ (verified 2026-12-20: `npm run test:sdk` 24/24; `sdk` `npm test` 21/21 after the http.get fix, user-reported)
 - Verified on the user's machine with 4 processes (API, worker, demo `payments`, demo `api`): real checkout api → payments, crash captured with type/message/release/environment/user, request ID carried by the api's fetch into payments, top frame `applyCoupon` in `src/checkout/coupon.ts` (relative path, in-app) with the crashing `.discount` line in its source context, breadcrumbs (incoming request + console warning), request logs from both services in time order, payments' last log before the crash, async route error captured with its request ID, same bug twice → same issue.
 - First `sdk` `npm test` run: 19/21. The 2 failures were a real bug: `http.get()` sends headers in `end()` right away, so `x-request-id` was added too late. Fixed (`get` = wrapped `request` + `end()`).
 Package `tracewise-sdk` in `sdk/` (TypeScript, **ESM only**: Node ≥ 22 can `require()` ESM, so a separate CJS build is not needed). No runtime dependencies.
@@ -131,14 +131,16 @@ Package `tracewise-sdk` in `sdk/` (TypeScript, **ESM only**: Node ≥ 22 can `re
 - Tests: `sdk/` `npm test` (stack parsing + paths + context, transport retry/drop/order/queue-full, propagation for fetch + http + concurrent requests + breadcrumbs). Backend `npm run test:sdk` (needs API, worker, both demo services): real checkout through both services, checks C1/C3/C5/C7/C10 fields in MongoDB.
 - **Done when:** `sdk` `npm test` passes and `npm run test:sdk` passes → C1, C3, C5 ✅.
 
-### Phase 7: Browser SDK (C2, C7)
-- Same package, browser entry. Hooks: `window.onerror`, `unhandledrejection`.
-- **Breadcrumbs (prior actions):** clicks (element selector), navigation/route changes, `fetch`/XHR (method, URL, status), console.
-- Adds `x-request-id` to its fetches to the backend → browser errors link to backend logs.
-- Sends with `fetch(keepalive)` / `navigator.sendBeacon` on page unload.
-- Release + environment from `init`.
-- demo web page with buttons that trigger different errors.
-- **Done when:** C2 check passes; issue shows breadcrumbs.
+### Phase 7: Browser SDK (C2, C7) 🟡 code written, awaiting verification
+- Same package, browser entry **`tracewise-sdk/browser`** (`sdk/src/browser/`, own `tsconfig.json` with DOM types; the shared `transport.ts`, `url.ts`, `internal-log.ts`, `types.ts` are compiled by both configs, which proves they are Node-free). Hooks: window `error` (incl. "Script error." without an error object), `unhandledrejection`. `init({ apiKey, endpoint, release, environment, service = "browser", propagateTo = [page origin], captureConsole, enabled, debug })`, `captureException`, `captureMessage`, `setUser`, `setTag`, `addBreadcrumb`, `flush`.
+- **Breadcrumbs (prior actions), last 50:** clicks (`tag#id.class` up to 3 levels, `data-testid`; **no element text**, it can hold personal data), navigation (`pushState`/`replaceState`/`popstate`, paths only), `fetch` + XHR (method, URL without query, status, duration, requestId), console.
+- **Request IDs:** calls to `propagateTo` URLs (own backend only, never third parties) get a new `x-request-id: req_<uuid>`; an error within 10 s of such a call carries its request ID → the browser error opens with the backend crash + logs of the same request (browser → api → payments).
+- **Sending:** `?key=` + `text/plain` JSON body = CORS "simple" request (no preflight round trip). `fetch(keepalive)` (bodies ≤ 60 KB) so sends survive page close; on `pagehide` / tab hidden, queued items go out with `navigator.sendBeacon`. Same retry rules as Node (429/503/5xx → Retry-After or backoff). Queue max 100.
+- **Backend:** CORS on `/api/v1` only (`Access-Control-Allow-Origin: *`, exposes `Retry-After`, preflight 204 for header-based callers), mounted before the JSON parser so even 400s are readable; `?key=` accepted besides `x-api-key`; `text/plain` bodies parsed as JSON on `/api/v1`.
+- Stack parsing for Chrome/Edge and Firefox/Safari formats; file = URL path only (no origin, no `?v=hash`); other origins, extensions and `node_modules` / `.vite/deps` are not in-app; the SDK's own frames are dropped. No source lines in the browser (needs source maps: stretch goal).
+- **Demo page:** `http://localhost:5001` (served by demo `api`, SDK served from `sdk/dist` at `/tracewise/`): Checkout (payments crashes → page throws), broken cart (TypeError), coupon timeout (unhandled rejection).
+- Tests: `sdk` `npm test` (browser stack formats; browser client in happy-dom: request IDs only to own backend, error with click/navigation/console/fetch breadcrumbs + request ID, no query strings, SDK's own calls not recorded, rejection, same error once, "Script error.", sendBeacon on page close). Backend `npm run test:browser`: part A CORS/text-plain/`?key=`/dashboard closed (automatic), part B real browser click → C2/C7 fields + same request ID on the payments crash + context logs from api and payments.
+- **Done when:** `sdk` `npm test` and `npm run test:browser` (both parts) pass.
 - *Stretch (not a resume claim):* source-map upload to un-minify browser stacks.
 
 ### Phase 8: Alerts once per issue (C6) ✅ (verified 2026-12-20 on the user's machine)
@@ -209,6 +211,7 @@ Package `tracewise-sdk` in `sdk/` (TypeScript, **ESM only**: Node ≥ 22 can `re
 | Users affected | Count of distinct users per issue | Count distinct `user.id` per issue; keep it bounded (don't store an unbounded array on the issue) |
 | Overview page | New issues today, total events, top 5 noisiest issues, errors by release | Aggregation endpoints + one dashboard page |
 | Live updates (SSE) | Issues list / counts update without refresh | **Still undecided.** Worker publishes to Redis pub/sub → API streams to the dashboard |
+| Allowed origins per project | Browser keys only accepted from the project's own sites | Check `Origin` against a per-project list on `/api/v1` (today: any origin, capped by the rate limit) |
 
 ---
 

@@ -29,17 +29,4 @@ export function getBreadcrumbs(ctx: RequestContext | undefined = currentContext(
   return [...(ctx ? ctx.breadcrumbs : globalBreadcrumbs)];
 }
 
-/** Remove query string, hash and user:password from a URL (they often hold tokens). */
-export function safeUrl(url: string): string {
-  try {
-    const u = new URL(url);
-    u.search = "";
-    u.hash = "";
-    u.username = "";
-    u.password = "";
-    return u.toString();
-  } catch {
-    const cut = url.search(/[?#]/);
-    return cut === -1 ? url : url.slice(0, cut);
-  }
-}
+export { safeUrl } from "./url.js";

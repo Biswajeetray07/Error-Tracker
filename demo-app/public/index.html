@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Demo shop (Tracewise)</title>
+    <style>
+      body { font-family: system-ui, sans-serif; max-width: 640px; margin: 48px auto; padding: 0 16px; color: #1f2328; }
+      p { color: #59636e; }
+      .cart { display: flex; flex-direction: column; gap: 10px; margin: 24px 0; }
+      .btn { padding: 10px 14px; border: 1px solid #d0d7de; border-radius: 6px; background: #f6f8fa; font: inherit; text-align: left; cursor: pointer; }
+      .btn:hover { background: #eef1f4; }
+      .primary { background: #1f6feb; border-color: #1f6feb; color: #fff; }
+      .primary:hover { background: #1a5fcc; }
+      pre { background: #f6f8fa; border-radius: 6px; padding: 12px; min-height: 1.5em; white-space: pre-wrap; }
+    </style>
+  </head>
+  <body>
+    <h1>Demo shop</h1>
+    <p>Each button causes a different browser error. Tracewise reports it with the clicks, page changes and calls that came before it.</p>
+
+    <div class="cart">
+      <button id="checkout" class="btn primary">Checkout: the payments service crashes</button>
+      <button id="broken-cart" class="btn">Show cart: TypeError in the page</button>
+      <button id="coupon-timeout" class="btn">Apply coupon: unhandled promise rejection</button>
+    </div>
+
+    <pre id="output"></pre>
+
+    <script>
+      window.TRACEWISE_CONFIG = __TRACEWISE_CONFIG__;
+    </script>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>
