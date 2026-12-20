@@ -1,0 +1,180 @@
+# Tracewise: Locked Spec & Roadmap
+
+> **This file is the source of truth.** Locked on 2026-12-20.
+> Every claim in the resume description below must be backed by a phase **and** a passing acceptance check.
+> A claim is not "done" until its check passes. Update the status table after every phase.
+
+---
+
+## 1. The locked description (resume text)
+
+**Tracewise – Error Tracking & Log Correlation Platform with AI Root-Cause Analysis**
+**Tech:** TypeScript, Node.js, Express, MongoDB (Mongoose, Atlas Vector Search), Redis, BullMQ, React, Docker
+
+**Overview:** Built an error tracking platform with a drop-in SDK that captures crashes from browser and Node apps along with the logs leading up to them. It groups duplicate errors into one issue by stack-trace fingerprinting, correlates errors and logs across services by request ID, and alerts once per issue instead of once per crash.
+
+**Problem:** Production crashes get lost in logs, and one bad deploy can produce thousands of identical errors that hide the one new bug. Developers also lack the context (release, user, prior actions) to fix them quickly.
+
+**Impact:** Absorbs error bursts through a queue-based ingestion pipeline with idempotent writes. It produces AI root-cause summaries that cite the relevant source lines, logs and similar past issues (retrieved with vector search), and it removes personal data before any model sees it.
+
+**One-line pitch:** Tracewise catches every crash with the logs that led to it, groups a thousand duplicates into one issue, alerts you once, and uses AI to explain the likely cause, citing the code and past fixes it's based on.
+
+> After Phase 12, add **one measured line** to Impact (e.g. events/sec ingested, 1 issue + 1 alert for an N-event burst, 0 duplicates on retry). **Only numbers actually measured.**
+
+---
+
+## 2. Locked decisions
+
+| Area | Decision | Why |
+|---|---|---|
+| Database | **MongoDB + Mongoose** (no Postgres, no Prisma) | Postgres is already shown in CollabDocs; this project shows MongoDB |
+| Vector search | **MongoDB Atlas Vector Search** (Atlas M0 free tier, or `mongodb/mongodb-atlas-local` image in Docker) | Replaces pgvector |
+| API framework | **Express 5** | User's choice |
+| Queue | **BullMQ on Redis** (Redis via WSL Ubuntu until Docker) | Burst absorption, retries |
+| Frontend | **React + Vite + TypeScript** | |
+| Docker | **Last phase only** (Phase 12) | Build the full site first |
+| Language | TypeScript everywhere (backend, SDK, dashboard) | |
+
+---
+
+## 3. Claim → proof table (update **Status** as phases finish)
+
+| # | Claim | Phase(s) | Acceptance check (must pass) | Status |
+|---|---|---|---|---|
+| C1 | Drop-in SDK for **Node** apps | 6 | `npm i` the SDK into demo-app, 3-line `init()`, an uncaught exception appears in the dashboard | ⬜ |
+| C2 | Drop-in SDK for **browser** apps | 7 | Script/package in a demo web page; a thrown error appears in the dashboard | ⬜ |
+| C3 | Captures **logs leading up to** the crash | 5, 6 | Issue detail shows the last ≤50 log lines before the crash | ⬜ |
+| C4 | **Groups duplicates** by stack-trace fingerprinting | 4 | 1,000 events, same stack, different eventIds → **1 issue, eventCount = 1000**; same stack with shifted line numbers → still 1 issue; different function → new issue | ⬜ |
+| C5 | **Correlates errors + logs across services** by request ID | 5, 6 | demo `api` → `payments` (two processes). A crash in `payments` shows logs from **both** services with the same requestId | ⬜ |
+| C6 | **Alerts once per issue** | 8 | 5,000-event burst → **exactly 1** webhook alert. Resolve → same error recurs → **exactly 1** more (regression) | ⬜ |
+| C7 | Context: **release, user, prior actions** | 6, 7, 9 | Issue/event view shows release, environment, user, and breadcrumbs (clicks, navigation, fetches, console) | ⬜ |
+| C8 | **Queue-based ingestion** absorbs bursts | 3, 12 | API returns `202` without touching MongoDB; burst test: API stays responsive while worker drains the queue | 🟡 API side ✅; drain + measurement in Phase 4/12 |
+| C9 | **Idempotent writes** | 3, 4 | Same eventId sent 5× → **1 event, eventCount = 1** (BullMQ jobId dedupe + unique `{projectId,eventId}` index) | 🟡 queue layer ✅ (5× → 1 job); DB layer in Phase 4 |
+| C10 | AI summary **cites source lines** | 6, 11 | Summary contains citations that point at real stack frames with code context | ⬜ |
+| C11 | AI summary **cites logs** | 11 | Summary cites specific correlated log lines | ⬜ |
+| C12 | AI summary cites **similar past issues** via **vector search** | 11 | `$vectorSearch` on `issues.embedding` returns related issues; summary cites them | ⬜ |
+| C13 | Cites **past fixes** | 9, 11 | Resolving an issue requires a fix note (+ optional commit/PR link); a later similar issue's summary quotes that fix | ⬜ |
+| C14 | **Removes personal data before any model sees it** | 10, 11 | Unit tests pass; event with email/card/token is stored redacted; the logged AI prompt contains no PII | ⬜ |
+| C15 | Dockerised | 12 | `docker compose up` starts api, worker, dashboard, mongo, redis; full demo works | ⬜ |
+
+---
+
+## 4. Phases
+
+Each phase ends with **Done when**. Commit after each phase.
+
+### Phase 0: Local services ✅ (MongoDB) / ⬜ (Redis)
+- MongoDB 8.3 runs as a Windows service: `mongodb://127.0.0.1:27017/tracewise` ✅
+- Redis: `wsl --install -d Ubuntu` → `sudo apt install -y redis-server` → `sudo service redis-server start`
+- **Done when:** `redis-cli ping` → `PONG`
+
+### Phase 1: Backend skeleton ✅
+- Express 5, zod-validated env (`src/config.ts`), `GET /health` with DB ping, 404 + error handler, graceful shutdown.
+
+### Phase 2: Data models ✅
+- `Project` (apiKey unique), `Issue` (unique `{projectId, fingerprint}`, status, eventCount, firstSeen/lastSeen, `resolution {note, link, resolvedAt, fixedInRelease}`, aiSummary, embedding), `Event` (unique `{projectId, eventId}`, embedded stack frames with `inApp` + `context`, release, environment, **service**, requestId, user, tags, breadcrumbs; TTL 90 d), `LogEntry` (requestId, service, level; TTL 14 d).
+- Indexes are synced at startup (`autoIndex` off, `syncIndexes()` on connect).
+
+### Phase 3: Ingestion API + queue (C8, C9) ✅ (verified 2026-12-20)
+- Verified: 401 missing/bad key, 400 bad JSON, 400 invalid payload with readable issues, fast 503 when Redis is down.
+- Verified: 1 event → 202 + 1 job; same eventId ×5 → 1 job; burst of 1000 → 857 × 202 + 143 × 429 at limit 500/s, exactly 1 job per 202.
+- `POST /api/v1/events` and `POST /api/v1/logs` (batch).
+- Auth: `x-api-key` header → Project (cache the lookup in memory/Redis).
+- Validate with **zod**; body size limit; reject bad payloads with 400.
+- **Per-project rate limit** (Redis counter) → 429 when exceeded.
+- Enqueue to BullMQ with **`jobId = projectId:eventId`** (BullMQ drops duplicate job IDs: first idempotency layer).
+- Return **202 Accepted**. The API **never writes events to MongoDB**.
+- **Done when:** a curl/Postman event returns 202 and the job is visible in Redis; a bad key → 401; bad body → 400.
+
+### Phase 4: Worker: fingerprinting, grouping, idempotency (C4, C9)
+- Separate process: `npm run worker`. Concurrency configurable. Retries with exponential backoff; failed jobs kept for inspection.
+- **Fingerprint** = sha256 of `exceptionType` + top 5 **in-app** frames as `function@normalizedFile` (**no line/column numbers**; strip hashes/query strings from file paths). Fallback when no in-app frames: exceptionType + message with numbers/IDs/UUIDs replaced by placeholders.
+- **Write order** (so retries never double-count):
+  1. Upsert Issue on `{projectId, fingerprint}` with `$setOnInsert` (title, culprit, firstSeen). Retry once on E11000 (race between two workers).
+  2. Insert Event. On **E11000 duplicate** → already processed → stop (no increment).
+  3. Only on successful insert: `$inc eventCount`, `$max lastSeen`.
+  4. If issue was `resolved` → set `unresolved` (regression) and flag for alert (Phase 8).
+- **Done when:** C4 and C9 acceptance checks pass (write them as a script: `npm run test:grouping`).
+
+### Phase 5: Logs + cross-service correlation (C3, C5)
+- Worker stores log batches (`insertMany`, `ordered: false`).
+- `GET /api/v1/events/:id/context` returns:
+  - all logs with the same `requestId` **from every service**, time-ordered;
+  - plus the last N logs from the same service before the crash (for crashes with no requestId).
+- **Done when:** an event with requestId X returns logs from two different `service` values.
+
+### Phase 6: Node SDK (C1, C3, C5, C7, C10)
+Package in `sdk/` (TypeScript, built to ESM+CJS).
+- `init({ apiKey, endpoint, service, release, environment })`, `captureException`, `captureMessage`, `setUser`, `addBreadcrumb`.
+- Hooks: `uncaughtException`, `unhandledRejection` (flush, then exit for uncaught).
+- `eventId = crypto.randomUUID()` per event (same id on retries).
+- **Log capture:** wrap `console.*` → ring buffer of last 50 lines **and** ship logs in batches to `/api/v1/logs`.
+- **Request context:** `AsyncLocalStorage`. Express middleware reads incoming `x-request-id` or creates one, and echoes it in the response.
+- **Propagation (cross-service):** patch global `fetch` + `http/https.request` to add `x-request-id` to outgoing calls.
+- **Source context:** for in-app frames read the file, attach ±5 lines as `frame.context`.
+- Transport: batching, retry with backoff (safe because server is idempotent), **honor 429/503 `Retry-After` and resend** (otherwise events are lost in a burst: seen in Phase 3 test), flush on exit, drop oldest when the offline queue is full.
+- PII scrubber runs **before sending** (shared module, Phase 10).
+- **demo-app/**: two Express services, `api` (port 5001) → `payments` (port 5002), with routes that log and then crash.
+- **Done when:** C1, C3, C5 checks pass.
+
+### Phase 7: Browser SDK (C2, C7)
+- Same package, browser entry. Hooks: `window.onerror`, `unhandledrejection`.
+- **Breadcrumbs (prior actions):** clicks (element selector), navigation/route changes, `fetch`/XHR (method, URL, status), console.
+- Adds `x-request-id` to its fetches to the backend → browser errors link to backend logs.
+- Sends with `fetch(keepalive)` / `navigator.sendBeacon` on page unload.
+- Release + environment from `init`.
+- demo web page with buttons that trigger different errors.
+- **Done when:** C2 check passes; issue shows breadcrumbs.
+- *Stretch (not a resume claim):* source-map upload to un-minify browser stacks.
+
+### Phase 8: Alerts once per issue (C6)
+- Worker enqueues an `alert` job when an issue is **created** or **regresses** (resolved → new event).
+- Dedupe with Redis `SET alert:{issueId}:{reason} NX EX 3600`, plus `jobId` dedupe in BullMQ.
+- Channel: Discord/Slack webhook (title, count, service, release, dashboard link). Email optional.
+- **Done when:** C6 check passes (script: `npm run test:burst-alert`).
+
+### Phase 9: Dashboard + auth (C7, C13)
+- React + Vite + TS in `dashboard/`.
+- **Auth:** `User` model, signup/login (bcrypt + JWT in httpOnly cookie). Projects belong to users; every dashboard API route checks ownership.
+- Pages:
+  - Projects: create project, show/rotate API key, SDK snippet.
+  - Project settings → Alerts: alert webhook URL (Discord/Slack) + "Send test alert" button (needed so C6 is configurable from the UI, not only .env).
+  - Issues list: filter by status/service/release/environment, sort by lastSeen/eventCount, search by title.
+  - Issue detail: stack trace with source context, event list, release/env/user, breadcrumbs timeline, **correlated logs timeline across services**, AI summary panel with clickable citations.
+  - Actions: **Resolve (requires fix note + optional commit/PR link + fixed-in release)**, Ignore, Reopen.
+- **Done when:** full click-through works logged in; another user cannot see your project (403).
+
+### Phase 10: PII scrubbing (C14)
+- One shared scrubber module used by **SDK (before send)**, **worker (before storage)**, and **AI step (before prompt)**.
+- Key denylist (case-insensitive, nested): password, passwd, secret, token, apiKey, authorization, cookie, set-cookie, session, ssn, card, cvv.
+- Value patterns: email, phone, credit card (with Luhn check), JWT, `Bearer …`, IPv4. Replace with `[REDACTED:<type>]`.
+- Applies to: message, stack frame context, log messages/attributes, breadcrumbs, user (keep only id), headers, tags.
+- **Unit tests** (vitest) for every rule.
+- **Done when:** tests pass; seeded PII is redacted in MongoDB and in the logged prompt.
+
+### Phase 11: AI root-cause analysis (C10–C14)
+- Move `MONGODB_URI` to **Atlas** (M0 free) for Vector Search; create a vector index on `issues.embedding` with `projectId` as a filter field.
+- On new issue: compute embedding of `exceptionType + message + top in-app frames` → store.
+- Similar issues: `$vectorSearch` top 5 in the same project, prefer resolved ones with a `resolution.note`.
+- Prompt built from **scrubbed** inputs only, each with an ID:
+  `[F1..]` stack frames + source context, `[L1..]` correlated logs, `[I1..]` similar issues + their fix notes.
+- Instruct: every claim must cite IDs; output = likely cause, evidence, suggested fix.
+- **Validate citations server-side** (drop/flag any ID not in the provided sources). Store summary + cited sources on the Issue.
+- Runs as a BullMQ job (on new issue + "Regenerate" button). Log the final prompt in dev to prove no PII.
+- Providers: LLM (e.g. Claude) + embedding model (e.g. Voyage AI); keys in `.env`.
+- **Done when:** C10, C11, C12, C13, C14 checks pass on the demo.
+
+### Phase 12: Docker + proof (C8, C15)
+- Dockerfiles: api, worker, dashboard. `docker-compose.yml`: api, worker, dashboard, redis, mongo (`mongodb/mongodb-atlas-local` for local vector search).
+- **Burst test script:** send N events (e.g. 10,000, same stack, unique eventIds) + resend a subset with the same eventIds. Record: ingest rate, API p95 latency, queue drain time, issue count, eventCount, duplicates, alerts sent.
+- README: architecture diagram, setup, SDK usage, screenshots/GIF, **measured** numbers.
+- **Done when:** C15 passes; numbers recorded in README and added to the resume Impact line.
+
+---
+
+## 5. Rules
+
+1. No claim on the resume without its acceptance check passing.
+2. No numbers on the resume unless measured in Phase 12.
+3. Don't switch away from the locked decisions (section 2) without updating this file.
+4. Update the status table (section 3) at the end of every phase.

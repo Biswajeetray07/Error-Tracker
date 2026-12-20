@@ -16,6 +16,22 @@ const issueSchema = new Schema(
     eventCount: { type: Number, default: 0 },
     firstSeen: { type: Date, required: true },
     lastSeen: { type: Date, required: true },
+    /** How it was fixed, filled in when the issue is resolved (Phase 9).
+     *  Fed to the AI for similar future issues: the "past fixes" claim. */
+    resolution: {
+      type: new Schema(
+        {
+          note: { type: String, required: true },
+          /** Commit or PR URL */
+          link: String,
+          resolvedAt: { type: Date, default: Date.now },
+          /** Release the fix shipped in; an event from a newer release reopens the issue */
+          fixedInRelease: String,
+        },
+        { _id: false },
+      ),
+      default: undefined,
+    },
     /** AI root-cause summary (Phase 11) */
     aiSummary: String,
     /** Vector for "similar past issues" search (Phase 11). Not returned by default. */

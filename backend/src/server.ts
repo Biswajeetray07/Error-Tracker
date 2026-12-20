@@ -1,6 +1,8 @@
 import { config } from "./config.js";
 import { createApp } from "./app.js";
 import { connectDB, disconnectDB } from "./db.js";
+import { closeQueues } from "./queues.js";
+import { redis } from "./redis.js";
 
 async function main() {
   // Connect first: don't accept requests we can't store.
@@ -11,10 +13,12 @@ async function main() {
     console.log(`Tracewise API listening on http://localhost:${config.PORT}`);
   });
 
-  // Close the HTTP server and DB connection cleanly on Ctrl+C / container stop.
+  // Close the HTTP server, queues and connections cleanly on Ctrl+C / container stop.
   async function shutdown(signal: string) {
     console.log(`${signal} received, shutting down...`);
     server.close();
+    await closeQueues();
+    redis.disconnect();
     await disconnectDB();
     process.exit(0);
   }

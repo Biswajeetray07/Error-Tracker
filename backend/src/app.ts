@@ -1,6 +1,9 @@
 import express, { type NextFunction, type Request, type Response } from "express";
 import mongoose from "mongoose";
 import { isDBConnected } from "./db.js";
+import { isRedisReady } from "./redis.js";
+import { eventsQueue, logsQueue } from "./queues.js";
+import { ingestRouter } from "./routes/ingest.js";
 
 // The app is built here and started in server.ts, so tests can import the app
 // without opening a port.
@@ -9,8 +12,8 @@ export function createApp() {
 
   app.use(express.json({ limit: "1mb" }));
 
-  // Liveness + database check. Always 200 if the process is up; "db" tells
-  // you whether MongoDB is reachable.
+  // Liveness + dependency check. Always 200 if the process is up; the fields
+  // tell you whether MongoDB and Redis are reachable and how full the queues are.
   app.get("/health", async (_req, res) => {
     let db: "up" | "down" = "down";
     try {
@@ -21,8 +24,23 @@ export function createApp() {
     } catch {
       // stays "down"
     }
-    res.json({ ok: true, db, uptime: Math.round(process.uptime()) });
+
+    const redis = isRedisReady() ? "up" : "down";
+    let queues = null;
+    if (redis === "up") {
+      const types = ["waiting", "active", "completed", "failed", "delayed"] as const;
+      const [events, logs] = await Promise.all([
+        eventsQueue.getJobCounts(...types),
+        logsQueue.getJobCounts(...types),
+      ]);
+      queues = { events, logs };
+    }
+
+    res.json({ ok: true, db, redis, queues, uptime: Math.round(process.uptime()) });
   });
+
+  // SDK ingestion endpoints
+  app.use("/api/v1", ingestRouter);
 
   // Unknown routes
   app.use((_req, res) => {
@@ -30,9 +48,21 @@ export function createApp() {
   });
 
   // Express 5 forwards errors thrown in async handlers to this.
+  // Errors from express.json() carry a status: 400 bad JSON, 413 too large.
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
-    console.error(err);
-    res.status(500).json({ error: "Internal server error" });
+    const status =
+      typeof err === "object" && err !== null && "status" in err && typeof err.status === "number"
+        ? err.status
+        : 500;
+
+    if (status >= 500) {
+      console.error(err);
+      res.status(500).json({ error: "Internal server error" });
+    } else if (status === 413) {
+      res.status(413).json({ error: "Payload too large (max 1mb)" });
+    } else {
+      res.status(status).json({ error: "Invalid JSON body" });
+    }
   });
 
   return app;

@@ -8,6 +8,8 @@ const EnvSchema = z.object({
   PORT: z.coerce.number().int().positive().default(4000),
   MONGODB_URI: z.string().regex(/^mongodb(\+srv)?:\/\//, "must start with mongodb:// or mongodb+srv://"),
   REDIS_URL: z.string().default("redis://localhost:6379"),
+  /** Max ingestion requests per project per second before we answer 429 */
+  RATE_LIMIT_PER_SECOND: z.coerce.number().int().positive().default(500),
 });
 
 const parsed = EnvSchema.safeParse(process.env);

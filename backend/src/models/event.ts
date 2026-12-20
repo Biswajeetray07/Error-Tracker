@@ -31,7 +31,9 @@ const eventSchema = new Schema({
   platform: { type: String, enum: ["node", "browser"], required: true },
   release: String,
   environment: String,
-  /** Links this error to logs from the same request (Phase 5) */
+  /** Which service crashed, e.g. "api", "payments" (cross-service correlation) */
+  service: String,
+  /** Links this error to logs from the same request, across services (Phase 5) */
   requestId: String,
   user: { type: Schema.Types.Mixed },
   tags: { type: Map, of: String },
