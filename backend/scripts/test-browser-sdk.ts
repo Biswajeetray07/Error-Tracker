@@ -177,7 +177,14 @@ async function main() {
   const c = new Checks();
   try {
     await partA(c);
-    if (!skipClick) await partB(c);
+    if (!skipClick) {
+      try {
+        await partB(c);
+      } catch (err) {
+        // Still print part A's results below
+        c.check(`Part B: ${err instanceof Error ? err.message : String(err)}`, "browser event", "none");
+      }
+    }
   } finally {
     await disconnectDB();
   }

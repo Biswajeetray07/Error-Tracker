@@ -22,7 +22,8 @@ export async function apiKeyAuth(req: Request, res: Response, next: NextFunction
   // CORS preflight on every send, and navigator.sendBeacon cannot set headers.
   // The key is write-only and already public in the page, so the URL is fine.
   const queryKey = req.query["key"];
-  const apiKey = req.header("x-api-key") ?? (typeof queryKey === "string" ? queryKey : undefined);
+  // trim(): headers arrive trimmed, URLs do not (a stray space in a config file)
+  const apiKey = (req.header("x-api-key") ?? (typeof queryKey === "string" ? queryKey : undefined))?.trim();
   if (!apiKey) {
     res.status(401).json({ error: "Missing API key (x-api-key header or ?key=)" });
     return;

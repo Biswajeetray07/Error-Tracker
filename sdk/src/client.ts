@@ -52,7 +52,9 @@ export function init(options: TracewiseOptions): void {
     return;
   }
   if (options.enabled === false) return;
-  if (!options.apiKey) {
+  // Trim: a stray space copied into a .env would make every send fail with 401
+  const apiKey = options.apiKey?.trim();
+  if (!apiKey) {
     sdkWarn("No apiKey given: the SDK is disabled");
     return;
   }
@@ -60,7 +62,7 @@ export function init(options: TracewiseOptions): void {
   setDebug(options.debug ?? false);
 
   state = {
-    transport: new Transport({ endpoint: options.endpoint ?? "http://localhost:4000", apiKey: options.apiKey }),
+    transport: new Transport({ endpoint: options.endpoint ?? "http://localhost:4000", apiKey }),
     root: path.resolve(options.root ?? process.cwd()),
     environment: options.environment ?? process.env["NODE_ENV"] ?? "development",
     exitOnFatalError: options.exitOnFatalError ?? true,
