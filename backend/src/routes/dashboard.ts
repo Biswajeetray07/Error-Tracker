@@ -50,6 +50,20 @@ function projectView(p: {
   };
 }
 
+/**
+ * Issues created before Phase 9a have no `services` / `environments` field,
+ * and `.lean()` skips schema defaults, so fill in empty lists: the dashboard
+ * can then always rely on arrays.
+ */
+function issueView<T extends { releases?: string[]; services?: string[]; environments?: string[] }>(issue: T) {
+  return {
+    ...issue,
+    releases: issue.releases ?? [],
+    services: issue.services ?? [],
+    environments: issue.environments ?? [],
+  };
+}
+
 // --- Projects --------------------------------------------------------------------
 
 // GET /api/dashboard/projects -> my projects with their open-issue counts
@@ -206,7 +220,7 @@ projectRouter.get("/issues", async (req, res) => {
   ]);
 
   res.json({
-    issues,
+    issues: issues.map(issueView),
     page,
     limit,
     total,
@@ -233,7 +247,7 @@ projectRouter.get("/issues/:issueId", async (req, res) => {
       .limit(10)
       .lean(),
   ]);
-  res.json({ issue, latestEvent, alerts });
+  res.json({ issue: issueView(issue), latestEvent, alerts });
 });
 
 const PageQuery = z.object({
@@ -301,7 +315,7 @@ projectRouter.post("/issues/:issueId/resolve", async (req, res) => {
     res.status(404).json({ error: "Issue not found" });
     return;
   }
-  res.json({ issue });
+  res.json({ issue: issueView(issue) });
 });
 
 // POST /projects/:projectId/issues/:issueId/ignore  and  /reopen
@@ -324,7 +338,7 @@ for (const [action, status] of [
       res.status(404).json({ error: "Issue not found" });
       return;
     }
-    res.json({ issue });
+    res.json({ issue: issueView(issue) });
   });
 }
 
