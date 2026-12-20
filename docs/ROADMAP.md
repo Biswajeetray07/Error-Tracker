@@ -47,7 +47,7 @@
 | C3 | Captures **logs leading up to** the crash | 5, 6 | Issue detail shows the last ≤50 log lines before the crash | 🟡 backend ✅ (`npm run test:correlation`); SDK capture in Phase 6 |
 | C4 | **Groups duplicates** by stack-trace fingerprinting | 4 | 1,000 events, same stack, different eventIds → **1 issue, eventCount = 1000**; same stack with shifted line numbers → still 1 issue; different function → new issue | ✅ `npm run test:grouping` |
 | C5 | **Correlates errors + logs across services** by request ID | 5, 6 | demo `api` → `payments` (two processes). A crash in `payments` shows logs from **both** services with the same requestId | 🟡 backend ✅ (`npm run test:correlation`); real 2-service demo with SDK in Phase 6 |
-| C6 | **Alerts once per issue** | 8 | 5,000-event burst → **exactly 1** webhook alert. Resolve → same error recurs → **exactly 1** more (regression) | ⬜ |
+| C6 | **Alerts once per issue** | 8 | 5,000-event burst → **exactly 1** webhook alert. Resolve → same error recurs → **exactly 1** more (regression) | ✅ `npm run test:alerts` (11/11) |
 | C7 | Context: **release, user, prior actions** | 6, 7, 9 | Issue/event view shows release, environment, user, and breadcrumbs (clicks, navigation, fetches, console) | ⬜ |
 | C8 | **Queue-based ingestion** absorbs bursts | 3, 12 | API returns `202` without touching MongoDB; burst test: API stays responsive while worker drains the queue | 🟡 API side ✅; worker drains 1,000 in 1.8 s after last send; final measurement Phase 12 |
 | C9 | **Idempotent writes** | 3, 4 | Same eventId sent 5× → **1 event, eventCount = 1** (BullMQ jobId dedupe + unique `{projectId,eventId}` index) | ✅ queue layer (5× → 1 job) + DB layer (in-batch, later batch, 2 workers racing) |
@@ -136,11 +136,17 @@ Package in `sdk/` (TypeScript, built to ESM+CJS).
 - **Done when:** C2 check passes; issue shows breadcrumbs.
 - *Stretch (not a resume claim):* source-map upload to un-minify browser stacks.
 
-### Phase 8: Alerts once per issue (C6)
-- Worker enqueues an `alert` job when an issue is **created** or **regresses** (resolved → new event).
-- Dedupe with Redis `SET alert:{issueId}:{reason} NX EX 3600`, plus `jobId` dedupe in BullMQ.
-- Channel: Discord/Slack webhook (title, count, service, release, dashboard link). Email optional.
-- **Done when:** C6 check passes (script: `npm run test:burst-alert`).
+### Phase 8: Alerts once per issue (C6) ✅ (verified 2026-12-20 on the user's machine)
+- `npm run test:alerts` 11/11: 5,000-event burst → **exactly 1 alert**; regression (200 events in the "fixed" release) → exactly 1 more, quoting the fix note; 100 more on the open issue → 0 more; webhook 500 once → retried, delivered once; 3 alert records, all `sent`.
+- **Transactional outbox** (replaces the planned Redis `SET NX` lock, which could lose an alert if the worker crashed after saving the issue but before queueing the alert):
+  - The `Alert` record is created **in the same transaction** as the new issue / the reopen. An issue is created once and reopened once per resolve, so there is exactly one alert each time.
+  - After commit the worker queues an `alerts` job (`jobId = alert_<alertId>`, so re-queueing is ignored).
+  - Alerts worker POSTs to the project's `alertWebhookUrl`, marks the record `sent` (or `skipped` when no webhook is set). Webhook errors → retry 2s/4s/8s/16s → `failed` after 5 attempts.
+  - **Sweeper** every 30 s queues alerts still `pending` (covers a crash between commit and queueing).
+  - Delivery is at-least-once (a crash between a successful POST and saving `sent` can resend once; Discord/Slack webhooks have no idempotency key).
+- Message format picked by URL: Discord embed, Slack blocks, or plain JSON for other URLs. Contains title, culprit, project, service, release, environment, event count, first seen, link to the issue (`DASHBOARD_URL`), and for regressions the previous fix note.
+- `npm run set:webhook -- "<url>"` sets the Demo App webhook and sends a test message; `POST /api/dashboard/projects/:id/alerts/test` for the Phase 9 settings button.
+- **Done when:** `npm run test:alerts` passes (5,000-event burst → 1 alert; regression → 1 more; open issue keeps crashing → no more; webhook down once → retried and delivered once).
 
 ### Phase 9: Dashboard + auth (C7, C13)
 - React + Vite + TS in `dashboard/`.
@@ -181,7 +187,20 @@ Package in `sdk/` (TypeScript, built to ESM+CJS).
 
 ---
 
-## 5. Rules
+## 5. Later (backlog, decided 2026-12-20)
+
+**Not part of the locked scope and not resume claims.** Build only after Phases 0–12 are done, and only add one to the resume once it has its own passing check.
+
+| Extra | What it shows | Notes |
+|---|---|---|
+| Events-over-time chart | Bar chart on issue detail + small trend line per row in the issues list; spikes after a deploy stand out | Aggregate events by hour/day (`$group` on `timestamp`) |
+| Users affected | Count of distinct users per issue | Count distinct `user.id` per issue; keep it bounded (don't store an unbounded array on the issue) |
+| Overview page | New issues today, total events, top 5 noisiest issues, errors by release | Aggregation endpoints + one dashboard page |
+| Live updates (SSE) | Issues list / counts update without refresh | **Still undecided.** Worker publishes to Redis pub/sub → API streams to the dashboard |
+
+---
+
+## 6. Rules
 
 1. No claim on the resume without its acceptance check passing.
 2. No numbers on the resume unless measured in Phase 12.

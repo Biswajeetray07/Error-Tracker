@@ -14,6 +14,8 @@ const EnvSchema = z.object({
   WORKER_BATCH_SIZE: z.coerce.number().int().positive().default(100),
   /** Max time the worker waits to fill a batch before writing what it has */
   WORKER_BATCH_WAIT_MS: z.coerce.number().int().positive().default(50),
+  /** Where the dashboard runs; alerts link to the issue page there */
+  DASHBOARD_URL: z.url().default("http://localhost:5173"),
 });
 
 const parsed = EnvSchema.safeParse(process.env);

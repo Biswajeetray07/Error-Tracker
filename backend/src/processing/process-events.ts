@@ -1,10 +1,15 @@
 import mongoose, { Types, type ClientSession } from "mongoose";
-import { EventModel, IssueModel } from "../models/index.js";
+import { AlertModel, EventModel, IssueModel } from "../models/index.js";
 import type { EventJobData } from "../jobs.js";
 import { computeFingerprint, type Fingerprint } from "./fingerprint.js";
 
 export type ProcessOutcome = "new_issue" | "grouped" | "regression" | "duplicate";
-export type ProcessResult = { outcome: ProcessOutcome; issueId: string };
+export type ProcessResult = {
+  outcome: ProcessOutcome;
+  issueId: string;
+  /** Set when this event created an alert (new issue or regression) */
+  alertId?: string;
+};
 
 /** Retries when another worker wrote the same new issue / event at the same moment. */
 const MAX_ATTEMPTS = 3;
@@ -238,6 +243,28 @@ async function writeBatch(items: Prepared[], session: ClientSession): Promise<Pr
       }
       results[idx] = { outcome, issueId: issue._id.toString() };
     }
+
+    // --- 5. Alerts (outbox), in the same transaction ----------------------
+    // A new issue or a regression gets exactly one alert record. Because it
+    // is saved together with the issue, it can't be lost or doubled.
+    const alerts = [];
+    for (const idx of fresh) {
+      const result = results[idx]!;
+      if (result.outcome !== "new_issue" && result.outcome !== "regression") continue;
+      const { data } = items[idx]!;
+      const _id = new Types.ObjectId();
+      alerts.push({
+        _id,
+        projectId: data.projectId,
+        issueId: result.issueId,
+        reason: result.outcome,
+        release: data.event.release,
+        service: data.event.service,
+        environment: data.event.environment,
+      });
+      result.alertId = _id.toString();
+    }
+    if (alerts.length > 0) await AlertModel.insertMany(alerts, { session });
 
     await IssueModel.bulkWrite(
       [...totals].map(([issueKey, t]) => ({

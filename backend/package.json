@@ -11,7 +11,9 @@
     "worker": "tsx watch src/worker.ts",
     "test": "vitest run",
     "test:grouping": "tsx scripts/test-grouping.ts",
-    "test:correlation": "tsx scripts/test-correlation.ts"
+    "test:correlation": "tsx scripts/test-correlation.ts",
+    "test:alerts": "tsx scripts/test-alerts.ts",
+    "set:webhook": "tsx scripts/set-webhook.ts"
   },
   "keywords": [],
   "author": "",

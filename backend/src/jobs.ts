@@ -18,6 +18,15 @@ export type LogsJobData = {
   receivedAt: string;
 };
 
+export const ALERTS_QUEUE = "alerts";
+
+export type AlertJobData = { alertId: string };
+
+/** One job per alert: re-adding the same alert (sweeper) is ignored by BullMQ. */
+export function alertJobId(alertId: string) {
+  return `alert_${alertId}`;
+}
+
 /** BullMQ job ids cannot contain ":". */
 export function eventJobId(projectId: string, eventId: string) {
   return `${projectId}_${eventId}`;

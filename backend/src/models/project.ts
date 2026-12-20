@@ -5,6 +5,8 @@ const projectSchema = new Schema(
   {
     name: { type: String, required: true, trim: true },
     apiKey: { type: String, required: true, unique: true },
+    /** Discord / Slack (or any) webhook that receives alerts. No URL = no alerts. */
+    alertWebhookUrl: String,
   },
   { timestamps: true },
 );

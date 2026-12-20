@@ -1,17 +1,32 @@
-// The worker process: takes events and log batches off the Redis queues and
-// stores them in MongoDB (events grouped into issues). Run it next to the API:
-//   npm run worker
+// The worker process. Takes jobs off the Redis queues:
+//   events -> stored in MongoDB, grouped into issues (+ alert records)
+//   logs   -> stored in MongoDB
+//   alerts -> sent to the project's Discord / Slack webhook
+// Run it next to the API: npm run worker
 //
 // You can run several workers at once (more terminals / containers); the
 // unique indexes + transactions keep the results correct.
-import { Worker } from "bullmq";
+import { Queue, Worker } from "bullmq";
 import { Redis } from "ioredis";
 import { config } from "./config.js";
 import { assertReplicaSet, connectDB, disconnectDB } from "./db.js";
-import { EVENTS_QUEUE, LOGS_QUEUE, type EventJobData, type LogsJobData } from "./jobs.js";
+import {
+  ALERTS_QUEUE,
+  EVENTS_QUEUE,
+  LOGS_QUEUE,
+  alertJobId,
+  type AlertJobData,
+  type EventJobData,
+  type LogsJobData,
+} from "./jobs.js";
+import { AlertModel } from "./models/index.js";
 import { Batcher } from "./processing/batcher.js";
 import { processEvents, type ProcessOutcome, type ProcessResult } from "./processing/process-events.js";
 import { processLogs } from "./processing/process-logs.js";
+import { deliverAlert, type DeliveryResult } from "./alerts/deliver.js";
+
+/** An alert still "pending" after this long is queued again by the sweeper. */
+const SWEEP_AFTER_MS = 30_000;
 
 async function main() {
   await connectDB();
@@ -21,6 +36,7 @@ async function main() {
   // maxRetriesPerRequest: null (keep retrying instead of failing the command).
   const connection = new Redis(config.REDIS_URL, { maxRetriesPerRequest: null });
 
+  // --- Events ----------------------------------------------------------------
   // Jobs are collected into batches and each batch is written in one MongoDB
   // transaction. Concurrency = batch size, so a full batch can fill up.
   const batcher = new Batcher<EventJobData, ProcessResult>(
@@ -28,20 +44,63 @@ async function main() {
     config.WORKER_BATCH_SIZE,
     config.WORKER_BATCH_WAIT_MS,
   );
-
-  const worker = new Worker<EventJobData, ProcessResult>(
+  const eventsWorker = new Worker<EventJobData, ProcessResult>(
     EVENTS_QUEUE,
     (job) => batcher.add(job.data),
     { connection, concurrency: config.WORKER_BATCH_SIZE },
   );
 
-  // Log batches: each job is already a batch (up to 500 lines), stored with
-  // one insertMany. A few in parallel is plenty.
+  // --- Logs ------------------------------------------------------------------
+  // Each job is already a batch (up to 500 lines), stored with one insertMany.
   const logsWorker = new Worker<LogsJobData, number>(
     LOGS_QUEUE,
     (job) => processLogs(job.id!, job.data),
     { connection, concurrency: 5 },
   );
+
+  // --- Alerts ----------------------------------------------------------------
+  const alertsQueue = new Queue<AlertJobData>(ALERTS_QUEUE, {
+    connection,
+    defaultJobOptions: {
+      // Webhook down? Retry after 2s, 4s, 8s, 16s.
+      attempts: 5,
+      backoff: { type: "exponential", delay: 2000 },
+      removeOnComplete: { age: 3600 },
+      removeOnFail: { age: 7 * 24 * 3600 },
+    },
+  });
+
+  async function queueAlert(alertId: string) {
+    // Same alert id -> same job id -> BullMQ ignores a second add.
+    await alertsQueue.add("alert", { alertId }, { jobId: alertJobId(alertId) });
+  }
+
+  const alertsWorker = new Worker<AlertJobData, DeliveryResult>(
+    ALERTS_QUEUE,
+    (job) => deliverAlert(job.data.alertId),
+    { connection, concurrency: 5 },
+  );
+
+  // Outbox sweeper: alerts saved with their issue but never queued (e.g. the
+  // worker crashed right after the transaction) are picked up here.
+  let sweeping = false;
+  const sweeper = setInterval(async () => {
+    if (sweeping) return;
+    sweeping = true;
+    try {
+      const stale = await AlertModel.find(
+        { status: "pending", createdAt: { $lt: new Date(Date.now() - SWEEP_AFTER_MS) } },
+        { _id: 1 },
+      )
+        .limit(100)
+        .lean();
+      for (const alert of stale) await queueAlert(alert._id.toString());
+    } catch (err) {
+      console.error(`Alert sweeper: ${err instanceof Error ? err.message : err}`);
+    } finally {
+      sweeping = false;
+    }
+  }, SWEEP_AFTER_MS);
 
   // --- Progress output -----------------------------------------------------
   const counts: Record<ProcessOutcome | "failed", number> = {
@@ -55,13 +114,19 @@ async function main() {
   let logLines = 0;
   let lastLogLines = 0;
 
-  worker.on("completed", (_job, result) => {
+  eventsWorker.on("completed", (_job, result) => {
     counts[result.outcome]++;
     if (result.outcome === "new_issue") console.log(`New issue ${result.issueId}`);
     if (result.outcome === "regression") console.log(`Regression: issue ${result.issueId} reopened`);
+    if (result.alertId) {
+      // If this fails (Redis hiccup), the sweeper queues it within ~30 s.
+      queueAlert(result.alertId).catch((err) =>
+        console.error(`Could not queue alert ${result.alertId}: ${err.message}`),
+      );
+    }
   });
 
-  worker.on("failed", (job, err) => {
+  eventsWorker.on("failed", (job, err) => {
     counts.failed++;
     const attempts = job ? `attempt ${job.attemptsMade}/${job.opts.attempts ?? 1}` : "";
     console.error(`Job ${job?.id ?? "?"} failed (${attempts}): ${err.message}`);
@@ -74,13 +139,29 @@ async function main() {
     console.error(`Log job ${job?.id ?? "?"} failed (attempt ${job?.attemptsMade ?? "?"}): ${err.message}`);
   });
 
+  alertsWorker.on("completed", (job, result) => {
+    if (result === "sent") console.log(`Alert sent (${job.data.alertId})`);
+    if (result === "skipped") console.log(`Alert skipped, no webhook set (${job.data.alertId})`);
+  });
+  alertsWorker.on("failed", (job, err) => {
+    if (!job) return;
+    const maxAttempts = job.opts.attempts ?? 1;
+    console.error(`Alert ${job.data.alertId} failed (attempt ${job.attemptsMade}/${maxAttempts}): ${err.message}`);
+    if (job.attemptsMade >= maxAttempts) {
+      // Out of retries: stop the sweeper from picking it up again.
+      AlertModel.updateOne({ _id: job.data.alertId, status: "pending" }, { status: "failed" }).catch(() => {});
+    }
+  });
+
   let lastError = "";
   const onWorkerError = (err: Error) => {
     if (err.message !== lastError) console.error(`Worker error: ${err.message}`);
     lastError = err.message;
   };
-  worker.on("error", onWorkerError);
+  eventsWorker.on("error", onWorkerError);
   logsWorker.on("error", onWorkerError);
+  alertsWorker.on("error", onWorkerError);
+  alertsQueue.on("error", onWorkerError);
 
   const STATS_EVERY_MS = 5000;
   const stats = setInterval(() => {
@@ -101,17 +182,19 @@ async function main() {
 
   console.log(
     `Worker listening on queues "${EVENTS_QUEUE}" ` +
-      `(batches of up to ${config.WORKER_BATCH_SIZE}, max wait ${config.WORKER_BATCH_WAIT_MS} ms) ` +
-      `and "${LOGS_QUEUE}"`,
+      `(batches of up to ${config.WORKER_BATCH_SIZE}, max wait ${config.WORKER_BATCH_WAIT_MS} ms), ` +
+      `"${LOGS_QUEUE}" and "${ALERTS_QUEUE}"`,
   );
 
   // --- Shutdown: finish the jobs in hand, then exit --------------------------
   async function shutdown(signal: string) {
     console.log(`${signal} received, finishing current jobs...`);
     clearInterval(stats);
-    const closing = Promise.all([worker.close(), logsWorker.close()]);
+    clearInterval(sweeper);
+    const closing = Promise.all([eventsWorker.close(), logsWorker.close(), alertsWorker.close()]);
     await batcher.flush(); // write the partly filled batch so those jobs complete
     await closing;
+    await alertsQueue.close();
     connection.disconnect();
     await disconnectDB();
     process.exit(0);

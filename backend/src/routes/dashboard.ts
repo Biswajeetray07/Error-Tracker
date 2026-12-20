@@ -1,6 +1,7 @@
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { config } from "../config.js";
 import { getEventContext } from "../services/event-context.js";
+import { sendTestAlert } from "../alerts/deliver.js";
 
 /**
  * Read API for the dashboard.
@@ -32,4 +33,14 @@ dashboardRouter.get("/projects/:projectId/events/:eventId/context", async (req, 
     return;
   }
   res.json(context);
+});
+
+// POST /api/dashboard/projects/:projectId/alerts/test  ("Send test alert" button)
+dashboardRouter.post("/projects/:projectId/alerts/test", async (req, res) => {
+  const result = await sendTestAlert(req.params.projectId);
+  if (result.ok) {
+    res.json({ ok: true });
+  } else {
+    res.status(result.error === "Project not found" ? 404 : 400).json(result);
+  }
 });
