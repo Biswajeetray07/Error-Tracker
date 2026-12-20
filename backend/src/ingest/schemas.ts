@@ -21,6 +21,8 @@ export const FrameSchema = z.object({
   inApp: z.boolean().default(false),
   /** Source lines around `line` (SDK sends up to 11: 5 before, the line, 5 after) */
   context: z.array(text(500)).max(11).optional(),
+  /** Line number of context[0], so the dashboard can highlight `line` */
+  contextStart: z.number().int().positive().optional(),
 });
 
 export const BreadcrumbSchema = z.object({

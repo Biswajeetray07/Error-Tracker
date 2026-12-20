@@ -11,8 +11,10 @@ const frameSchema = new Schema(
     column: Number,
     /** true for the app's own code, false for node_modules / runtime */
     inApp: { type: Boolean, default: false },
-    /** A few source lines around `line`, for the AI summary (Phase 11) */
+    /** A few source lines around `line`, for the dashboard and the AI summary (Phase 11) */
     context: { type: [String], default: undefined },
+    /** Line number of context[0] */
+    contextStart: Number,
   },
   { _id: false },
 );

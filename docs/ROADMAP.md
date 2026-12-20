@@ -42,16 +42,16 @@
 
 | # | Claim | Phase(s) | Acceptance check (must pass) | Status |
 |---|---|---|---|---|
-| C1 | Drop-in SDK for **Node** apps | 6 | `npm i` the SDK into demo-app, 3-line `init()`, an uncaught exception appears in the dashboard | ⬜ |
+| C1 | Drop-in SDK for **Node** apps | 6 | `npm i` the SDK into demo-app, 3-line `init()`, an uncaught exception appears in the dashboard | 🟡 SDK ✅ (`npm run test:sdk`: route + async errors captured and stored); "appears in the dashboard" in Phase 9b |
 | C2 | Drop-in SDK for **browser** apps | 7 | Script/package in a demo web page; a thrown error appears in the dashboard | ⬜ |
-| C3 | Captures **logs leading up to** the crash | 5, 6 | Issue detail shows the last ≤50 log lines before the crash | 🟡 backend ✅ (`npm run test:correlation`); SDK capture in Phase 6 |
+| C3 | Captures **logs leading up to** the crash | 5, 6 | Issue detail shows the last ≤50 log lines before the crash | 🟡 backend ✅ (`npm run test:correlation`) + SDK ✅ (`npm run test:sdk`); shown in issue detail in Phase 9b |
 | C4 | **Groups duplicates** by stack-trace fingerprinting | 4 | 1,000 events, same stack, different eventIds → **1 issue, eventCount = 1000**; same stack with shifted line numbers → still 1 issue; different function → new issue | ✅ `npm run test:grouping` |
-| C5 | **Correlates errors + logs across services** by request ID | 5, 6 | demo `api` → `payments` (two processes). A crash in `payments` shows logs from **both** services with the same requestId | 🟡 backend ✅ (`npm run test:correlation`); real 2-service demo with SDK in Phase 6 |
+| C5 | **Correlates errors + logs across services** by request ID | 5, 6 | demo `api` → `payments` (two processes). A crash in `payments` shows logs from **both** services with the same requestId | ✅ backend (`npm run test:correlation`) + real 2-service demo with SDK (`npm run test:sdk`: logs from api + payments under one requestId); dashboard view in Phase 9b |
 | C6 | **Alerts once per issue** | 8 | 5,000-event burst → **exactly 1** webhook alert. Resolve → same error recurs → **exactly 1** more (regression) | ✅ `npm run test:alerts` (11/11) |
-| C7 | Context: **release, user, prior actions** | 6, 7, 9 | Issue/event view shows release, environment, user, and breadcrumbs (clicks, navigation, fetches, console) | ⬜ |
+| C7 | Context: **release, user, prior actions** | 6, 7, 9 | Issue/event view shows release, environment, user, and breadcrumbs (clicks, navigation, fetches, console) | 🟡 Node SDK sends + stored ✅ (`npm run test:sdk`); browser breadcrumbs Phase 7; view Phase 9b |
 | C8 | **Queue-based ingestion** absorbs bursts | 3, 12 | API returns `202` without touching MongoDB; burst test: API stays responsive while worker drains the queue | 🟡 API side ✅; worker drains 1,000 in 1.8 s after last send; final measurement Phase 12 |
 | C9 | **Idempotent writes** | 3, 4 | Same eventId sent 5× → **1 event, eventCount = 1** (BullMQ jobId dedupe + unique `{projectId,eventId}` index) | ✅ queue layer (5× → 1 job) + DB layer (in-batch, later batch, 2 workers racing) |
-| C10 | AI summary **cites source lines** | 6, 11 | Summary contains citations that point at real stack frames with code context | ⬜ |
+| C10 | AI summary **cites source lines** | 6, 11 | Summary contains citations that point at real stack frames with code context | 🟡 code context ✅ (`npm run test:sdk`: crashing line in `frame.context`); AI citations Phase 11 |
 | C11 | AI summary **cites logs** | 11 | Summary cites specific correlated log lines | ⬜ |
 | C12 | AI summary cites **similar past issues** via **vector search** | 11 | `$vectorSearch` on `issues.embedding` returns related issues; summary cites them | ⬜ |
 | C13 | Cites **past fixes** | 9, 11 | Resolving an issue requires a fix note (+ optional commit/PR link); a later similar issue's summary quotes that fix | ⬜ |
@@ -112,19 +112,24 @@ Each phase ends with **Done when**. Commit after each phase.
   - plus the last N logs from the same service before the crash (for crashes with no requestId).
 - **Done when:** an event with requestId X returns logs from two different `service` values.
 
-### Phase 6: Node SDK (C1, C3, C5, C7, C10)
-Package in `sdk/` (TypeScript, built to ESM+CJS).
-- `init({ apiKey, endpoint, service, release, environment })`, `captureException`, `captureMessage`, `setUser`, `addBreadcrumb`.
-- Hooks: `uncaughtException`, `unhandledRejection` (flush, then exit for uncaught).
-- `eventId = crypto.randomUUID()` per event (same id on retries).
-- **Log capture:** wrap `console.*` → ring buffer of last 50 lines **and** ship logs in batches to `/api/v1/logs`.
-- **Request context:** `AsyncLocalStorage`. Express middleware reads incoming `x-request-id` or creates one, and echoes it in the response.
-- **Propagation (cross-service):** patch global `fetch` + `http/https.request` to add `x-request-id` to outgoing calls.
-- **Source context:** for in-app frames read the file, attach ±5 lines as `frame.context`.
-- Transport: batching, retry with backoff (safe because server is idempotent), **honor 429/503 `Retry-After` and resend** (otherwise events are lost in a burst: seen in Phase 3 test), flush on exit, drop oldest when the offline queue is full.
+### Phase 6: Node SDK (C1, C3, C5, C7, C10) ✅ e2e verified 2026-12-20 (`npm run test:sdk` 24/24); SDK unit re-run after the http.get fix still to be confirmed
+- Verified on the user's machine with 4 processes (API, worker, demo `payments`, demo `api`): real checkout api → payments, crash captured with type/message/release/environment/user, request ID carried by the api's fetch into payments, top frame `applyCoupon` in `src/checkout/coupon.ts` (relative path, in-app) with the crashing `.discount` line in its source context, breadcrumbs (incoming request + console warning), request logs from both services in time order, payments' last log before the crash, async route error captured with its request ID, same bug twice → same issue.
+- First `sdk` `npm test` run: 19/21. The 2 failures were a real bug: `http.get()` sends headers in `end()` right away, so `x-request-id` was added too late. Fixed (`get` = wrapped `request` + `end()`).
+Package `tracewise-sdk` in `sdk/` (TypeScript, **ESM only**: Node ≥ 22 can `require()` ESM, so a separate CJS build is not needed). No runtime dependencies.
+- `init({ apiKey, endpoint, service, release, environment, root, captureConsole, propagateRequestId, exitOnFatalError, enabled, debug })`, `captureException`, `captureMessage`, `setUser`, `setTag`, `addBreadcrumb`, `logger.*` (structured logs without printing), `flush()`, `getRequestId()`, `runWithRequestId()`.
+- Hooks: `uncaughtException`, `unhandledRejection` → print like Node, capture, flush (≤ 2 s), `exit(1)`. Same error object reported once (WeakMap). Flush on `beforeExit`.
+- `eventId = crypto.randomUUID()` per event (same id on retries); log batches carry a `batchId` UUID.
+- **Log capture:** wrap `console.log/info/warn/error/debug` (still printed) → log lines with service + requestId, sent every 2 s or per 100 lines; **logs are flushed before the event**, so the crash's logs are stored first. Each line is also a breadcrumb.
+- **Request context:** `AsyncLocalStorage`. `requestHandler()` (after body parsers) takes a valid incoming `x-request-id` (`/^[\w.:-]{1,128}$/`) or creates `req_<uuid>`, echoes it in the response. `errorHandler()` (4 params) captures with the request ID, then `next(err)`.
+- **Propagation (cross-service):** global `fetch` + `http/https.request/get` wrapped to add `x-request-id` (+ `syncBuiltinESMExports`), and to record fetch/http breadcrumbs (method, URL, status, duration).
+- **Breadcrumbs (C7):** per request (concurrent requests never mix), last 50; global ring outside requests.
+- **Source context (C10 groundwork):** in-app frames get ±5 lines as `frame.context` + `frame.contextStart` (line number of `context[0]`; backend schema + model updated). Files ≤ 1 MB, cached, first 10 in-app frames.
+- **Privacy:** file paths sent **relative to the app folder** (`src/checkout/coupon.ts`), never absolute (they contain the user name); `node_modules/...` kept from `node_modules/`. Query string, hash and `user:pass@` cut from breadcrumb URLs.
+- Transport: one request at a time, in order; **429 / 503 / 5xx / network error → wait `Retry-After` (cap 60 s) or backoff 1 s → 30 s with jitter, resend the same body** (max 10 tries); other 4xx → dropped with one warning per status; 10 s timeout; queue max 1000, drops oldest **logs** first; uses the original `fetch` so its own calls are not instrumented.
 - PII scrubber runs **before sending** (shared module, Phase 10).
-- **demo-app/**: two Express services, `api` (port 5001) → `payments` (port 5002), with routes that log and then crash.
-- **Done when:** C1, C3, C5 checks pass.
+- **demo-app/**: `api` (5001) → `payments` (5002). `POST /checkout`: api logs 3 lines, calls payments; payments logs 2 lines and crashes in `applyCoupon` (`(coupon as Coupon).discount` on an expired coupon). Also `/crash/sync`, `/crash/async`, `/crash/uncaught` (process exits).
+- Tests: `sdk/` `npm test` (stack parsing + paths + context, transport retry/drop/order/queue-full, propagation for fetch + http + concurrent requests + breadcrumbs). Backend `npm run test:sdk` (needs API, worker, both demo services): real checkout through both services, checks C1/C3/C5/C7/C10 fields in MongoDB.
+- **Done when:** `sdk` `npm test` passes and `npm run test:sdk` passes → C1, C3, C5 ✅.
 
 ### Phase 7: Browser SDK (C2, C7)
 - Same package, browser entry. Hooks: `window.onerror`, `unhandledrejection`.
@@ -149,7 +154,7 @@ Package in `sdk/` (TypeScript, built to ESM+CJS).
 - **Done when:** `npm run test:alerts` passes (5,000-event burst → 1 alert; regression → 1 more; open issue keeps crashing → no more; webhook down once → retried and delivered once).
 
 ### Phase 9: Dashboard + auth (C7, C13)
-**9a. Backend API** 🟡 code written; waiting for the user's test output (`npm run test:dashboard`)
+**9a. Backend API** ✅ (2026-12-20: user reported typecheck + `npm run test:dashboard` + `npm run test:correlation` passing; committed)
 - **Auth** (`/api/auth`): signup / login / logout / me. Passwords hashed with **scrypt** (built into Node, salted, constant-time compare; unknown emails take as long as wrong passwords). Session = **JWT (HS256, `JWT_SECRET`) in an httpOnly, SameSite=Lax cookie** (Secure in production), 7 days. **10 failed logins per email+IP → 429 for 15 min** (Redis).
 - **Ownership:** projects have `ownerId`; every `/api/dashboard/projects/:projectId/...` route checks the logged-in user owns it, else **404** (not 403, so project ids can't be probed). `devOnlyUntilAuth` removed.
 - Routes: projects list (open-issue counts) / create / get / PATCH (name, webhook http(s) or null) / rotate-key (old key stops at once: cache entry dropped) / alerts test; issues list (filters status/service/release/environment, title search with regex escaped, sort lastSeen/firstSeen/eventCount, paging, dropdown values); issue detail (+ latest event, alert history; embedding hidden); issue events (paged); resolve (**fix note required**, http(s) link, fixed-in release) / ignore / reopen; event detail; event context.
