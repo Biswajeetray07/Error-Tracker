@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { Router, type Response } from "express";
 import { apiKeyAuth } from "../middleware/api-key-auth.js";
 import { projectRateLimit } from "../middleware/rate-limit.js";
@@ -54,13 +55,17 @@ ingestRouter.post("/logs", async (req, res) => {
   }
 
   const projectId = req.projectId!;
-  const { batchId, logs } = parsed.data;
+  const { logs } = parsed.data;
+  // The SDK's batchId makes a re-sent batch a duplicate job. Without one we
+  // make our own, so every job id (and the log ids built from it) is unique
+  // forever, even if Redis is reset and BullMQ's job counter starts over.
+  const batchId = parsed.data.batchId ?? randomUUID();
 
   try {
     await logsQueue.add(
       "logs",
       { projectId, logs, receivedAt: new Date().toISOString() },
-      batchId ? { jobId: eventJobId(projectId, batchId) } : {},
+      { jobId: eventJobId(projectId, batchId) },
     );
   } catch (err) {
     return queueUnavailable(res, err);

@@ -10,7 +10,8 @@
     "send:event": "tsx scripts/send-test-event.ts",
     "worker": "tsx watch src/worker.ts",
     "test": "vitest run",
-    "test:grouping": "tsx scripts/test-grouping.ts"
+    "test:grouping": "tsx scripts/test-grouping.ts",
+    "test:correlation": "tsx scripts/test-correlation.ts"
   },
   "keywords": [],
   "author": "",

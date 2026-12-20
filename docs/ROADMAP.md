@@ -33,6 +33,7 @@
 | Queue | **BullMQ on Redis** (Redis via WSL Ubuntu until Docker) | Burst absorption, retries |
 | Frontend | **React + Vite + TypeScript** | |
 | Docker | **Last phase only** (Phase 12) | Build the full site first |
+| API keys | **SDK keys are write-only** (`/api/v1`: send events/logs). Reading is only via `/api/dashboard` with user login (Phase 9); until then dashboard routes work in development only | SDK keys are visible inside browser apps |
 | Language | TypeScript everywhere (backend, SDK, dashboard) | |
 
 ---
@@ -43,9 +44,9 @@
 |---|---|---|---|---|
 | C1 | Drop-in SDK for **Node** apps | 6 | `npm i` the SDK into demo-app, 3-line `init()`, an uncaught exception appears in the dashboard | ⬜ |
 | C2 | Drop-in SDK for **browser** apps | 7 | Script/package in a demo web page; a thrown error appears in the dashboard | ⬜ |
-| C3 | Captures **logs leading up to** the crash | 5, 6 | Issue detail shows the last ≤50 log lines before the crash | ⬜ |
+| C3 | Captures **logs leading up to** the crash | 5, 6 | Issue detail shows the last ≤50 log lines before the crash | 🟡 backend ✅ (`npm run test:correlation`); SDK capture in Phase 6 |
 | C4 | **Groups duplicates** by stack-trace fingerprinting | 4 | 1,000 events, same stack, different eventIds → **1 issue, eventCount = 1000**; same stack with shifted line numbers → still 1 issue; different function → new issue | ✅ `npm run test:grouping` |
-| C5 | **Correlates errors + logs across services** by request ID | 5, 6 | demo `api` → `payments` (two processes). A crash in `payments` shows logs from **both** services with the same requestId | ⬜ |
+| C5 | **Correlates errors + logs across services** by request ID | 5, 6 | demo `api` → `payments` (two processes). A crash in `payments` shows logs from **both** services with the same requestId | 🟡 backend ✅ (`npm run test:correlation`); real 2-service demo with SDK in Phase 6 |
 | C6 | **Alerts once per issue** | 8 | 5,000-event burst → **exactly 1** webhook alert. Resolve → same error recurs → **exactly 1** more (regression) | ⬜ |
 | C7 | Context: **release, user, prior actions** | 6, 7, 9 | Issue/event view shows release, environment, user, and breadcrumbs (clicks, navigation, fetches, console) | ⬜ |
 | C8 | **Queue-based ingestion** absorbs bursts | 3, 12 | API returns `202` without touching MongoDB; burst test: API stays responsive while worker drains the queue | 🟡 API side ✅; worker drains 1,000 in 1.8 s after last send; final measurement Phase 12 |
@@ -65,7 +66,7 @@ Each phase ends with **Done when**. Commit after each phase.
 
 ### Phase 0: Local services ✅ (MongoDB) / ⬜ (Redis)
 - MongoDB 8.3 runs as a Windows service: `mongodb://127.0.0.1:27017/tracewise` ✅
-- MongoDB must be a **single-node replica set** (`rs0`) for transactions (Phase 4). Admin PowerShell: add `replication: replSetName: rs0` to `mongod.cfg`, `Restart-Service MongoDB`, `rs.initiate(...)`. The worker refuses to start without it and prints these steps. (Atlas and `mongodb-atlas-local` are replica sets already.)
+- ✅ MongoDB must be a **single-node replica set** (`rs0`) for transactions (Phase 4). Admin PowerShell: add `replication: replSetName: rs0` to `mongod.cfg`, `Restart-Service MongoDB`, `rs.initiate(...)`. The worker refuses to start without it and prints these steps. (Atlas and `mongodb-atlas-local` are replica sets already.)
 - Redis: `wsl --install -d Ubuntu` → `sudo apt install -y redis-server` → `sudo service redis-server start`
 - **Done when:** `redis-cli ping` → `PONG`
 
@@ -90,7 +91,7 @@ Each phase ends with **Done when**. Commit after each phase.
 ### Phase 4: Worker: fingerprinting, grouping, idempotency (C4, C9) ✅ (verified 2026-12-20 on a temporary local replica set)
 - `npm test`: 16/16 fingerprint unit tests. `npm run test:grouping`: 13/13 end-to-end checks (burst, 5× same id, shifted lines, different bug, regression rules, DB-level duplicates in-batch / later batch / two workers racing).
 - Burst of 1,000: all stored **1.8 s after the last send** with batching (was 20.6 s with one transaction per event). Producer (rate limit 500/s) is now the bottleneck; max worker throughput measured in Phase 12.
-- To do on the user's machine: convert local MongoDB to replica set (Phase 0), then `npm run worker` drains the 1,671 queued jobs.
+- Confirmed on the user's machine (replica set `rs0`): 1,671 queued jobs → **1 issue, eventCount 1,671, 1,671 events**, 0 failed, 334 events/s.
 - Separate process: `npm run worker`. Concurrency configurable. Retries with exponential backoff; failed jobs kept for inspection.
 - **Fingerprint** = sha256 of `exceptionType` + top 5 **in-app** frames as `function@normalizedFile` (**no line/column numbers**; file paths normalized: OS, install dir, protocol/host, query, bundler hashes). If no in-app frames: top 5 frames of any kind. If no frames at all: exceptionType + message with numbers/IDs/UUIDs replaced by placeholders.
 - **Micro-batching:** jobs are collected into batches (up to `WORKER_BATCH_SIZE`=100, max wait 50 ms). **One MongoDB transaction per batch** (so a crash halfway can never store an event without counting it; and 100 events of the same bug = 1 issue update, not 100 competing ones). If a batch fails, its events are retried one by one so one bad event can't fail the others.
@@ -102,9 +103,11 @@ Each phase ends with **Done when**. Commit after each phase.
 - Tests: `npm test` (fingerprint unit tests) and `npm run test:grouping` (end-to-end: burst, 5× same id, shifted lines, different bug, regression rules).
 - **Done when:** C4 and C9 acceptance checks pass (write them as a script: `npm run test:grouping`).
 
-### Phase 5: Logs + cross-service correlation (C3, C5)
-- Worker stores log batches (`insertMany`, `ordered: false`).
-- `GET /api/v1/events/:id/context` returns:
+### Phase 5: Logs + cross-service correlation (C3, C5) ✅ backend (verified 2026-12-20); SDK side in Phase 6
+- Verified: `npm run test:correlation` 14/14 (api → payments request: 5 request logs from both services in time order, unrelated request excluded; 4 recent lines from the crashing service; re-sent batch stored once; worker retry stores 0 new lines; 404 for unknown / invalid / other project's event; SDK key has no read routes).
+- Each log line gets `_id = "<jobId>:<index>"` so a retried batch can't store a line twice. The API always assigns a batch UUID when the SDK sends none (job ids stay unique even if Redis is reset).
+- Worker stores log batches (`insertMany`, `ordered: false`, duplicates skipped).
+- `GET /api/dashboard/projects/:projectId/events/:eventId/context` returns:
   - all logs with the same `requestId` **from every service**, time-ordered;
   - plus the last N logs from the same service before the crash (for crashes with no requestId).
 - **Done when:** an event with requestId X returns logs from two different `service` values.
@@ -141,7 +144,7 @@ Package in `sdk/` (TypeScript, built to ESM+CJS).
 
 ### Phase 9: Dashboard + auth (C7, C13)
 - React + Vite + TS in `dashboard/`.
-- **Auth:** `User` model, signup/login (bcrypt + JWT in httpOnly cookie). Projects belong to users; every dashboard API route checks ownership.
+- **Auth:** `User` model, signup/login (bcrypt + JWT in httpOnly cookie). Projects belong to users; **every `/api/dashboard` route checks the logged-in user owns the project**, and the temporary `devOnlyUntilAuth` guard is removed.
 - Pages:
   - Projects: create project, show/rotate API key, SDK snippet.
   - Project settings → Alerts: alert webhook URL (Discord/Slack) + "Send test alert" button (needed so C6 is configurable from the UI, not only .env).
