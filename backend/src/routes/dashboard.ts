@@ -1,4 +1,4 @@
-import { Router } from "express";
+import { Router, type Response } from "express";
 import { z } from "zod";
 import { requireAuth, requireProjectOwner } from "../middleware/require-auth.js";
 import { forgetApiKey } from "../middleware/api-key-auth.js";
@@ -14,7 +14,9 @@ import { formatIssues } from "../ingest/schemas.js";
 import { getEventContext } from "../services/event-context.js";
 import { sendTestAlert } from "../alerts/deliver.js";
 import { markAiPending } from "../ai/analyze.js";
-import { aiConfig } from "../config.js";
+import { aiConfig, config } from "../config.js";
+import { checkConnection, isValidBranch, looksLikeGitHubToken, normalizeRootDir, parseRepo } from "../github/connection.js";
+import { decryptSecret, encryptSecret } from "../github/secrets.js";
 import { aiJobId } from "../jobs.js";
 import { aiQueue } from "../queues.js";
 
@@ -38,11 +40,20 @@ const escapeRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"
 
 const httpUrl = z.url({ protocol: /^https?$/ }).max(500);
 
+interface GitHubSettingsDoc {
+  repo: string;
+  branch: string;
+  rootDir?: string | null;
+  tokenHint?: string | null;
+  check?: { ok?: boolean | null; items?: { name?: string | null; ok?: boolean | null; detail?: string | null }[]; checkedAt?: Date | null } | null;
+}
+
 function projectView(p: {
   _id: { toString(): string };
   name: string;
   apiKey: string;
   alertWebhookUrl?: string | null;
+  github?: GitHubSettingsDoc | null;
   createdAt?: Date;
 }) {
   return {
@@ -50,6 +61,22 @@ function projectView(p: {
     name: p.name,
     apiKey: p.apiKey,
     alertWebhookUrl: p.alertWebhookUrl ?? null,
+    // Built field by field: the encrypted token must never reach the browser
+    github: p.github
+      ? {
+          repo: p.github.repo,
+          branch: p.github.branch,
+          rootDir: p.github.rootDir ?? "",
+          tokenHint: p.github.tokenHint ?? null,
+          check: p.github.check
+            ? {
+                ok: Boolean(p.github.check.ok),
+                items: (p.github.check.items ?? []).map((i) => ({ name: i.name ?? "", ok: Boolean(i.ok), detail: i.detail ?? "" })),
+                checkedAt: p.github.check.checkedAt ?? null,
+              }
+            : null,
+        }
+      : null,
     createdAt: p.createdAt,
   };
 }
@@ -156,6 +183,114 @@ projectRouter.post("/rotate-key", async (req, res) => {
   await ProjectModel.updateOne({ _id: req.projectId }, { $set: { apiKey } });
   if (old) forgetApiKey(old.apiKey);
   res.json({ apiKey });
+});
+
+// --- GitHub connection (AI fix agent, Phase 12) -----------------------------------
+
+const GitHubSettingsSchema = z.object({
+  /** "owner/name" or the repo's GitHub URL */
+  repo: z.string().trim().min(3).max(200),
+  branch: z.string().trim().min(1).max(200).default("main"),
+  /** Folder of the app inside the repo; "" or "/" = the repo root */
+  rootDir: z.string().trim().max(300).default(""),
+  /** New token. Leave out to keep the stored one. */
+  token: z.string().trim().max(400).optional(),
+});
+
+function secretsKeyOrFail(res: Response): string | null {
+  if (config.SECRETS_KEY) return config.SECRETS_KEY;
+  res.status(400).json({ error: "Set SECRETS_KEY in backend/.env first (see .env.example), then restart the API" });
+  return null;
+}
+
+/** The stored token, decrypted; null if there is none or it can't be read (SECRETS_KEY changed). */
+async function storedGitHubToken(projectId: string, key: string): Promise<string | null> {
+  const project = await ProjectModel.findById(projectId).select("+github.tokenEncrypted").lean();
+  const encrypted = project?.github?.tokenEncrypted;
+  if (!encrypted) return null;
+  try {
+    return decryptSecret(encrypted, key);
+  } catch {
+    return null;
+  }
+}
+
+// PUT /projects/:projectId/github { repo, branch, rootDir, token? } -> check the connection, then save it
+projectRouter.put("/github", async (req, res) => {
+  const key = secretsKeyOrFail(res);
+  if (!key) return;
+  const parsed = GitHubSettingsSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid GitHub settings", issues: formatIssues(parsed.error) });
+    return;
+  }
+
+  const repo = parseRepo(parsed.data.repo);
+  const rootDir = normalizeRootDir(parsed.data.rootDir);
+  const { branch } = parsed.data;
+  const issues = [
+    ...(repo ? [] : [{ path: "repo", message: 'Use "owner/name" or the repository URL' }]),
+    ...(isValidBranch(branch) ? [] : [{ path: "branch", message: "Not a valid branch name" }]),
+    ...(rootDir === null ? [{ path: "rootDir", message: "Must be a folder inside the repository" }] : []),
+  ];
+  const newToken = parsed.data.token || undefined;
+  if (newToken && !looksLikeGitHubToken(newToken)) {
+    issues.push({ path: "token", message: "Doesn't look like a GitHub token (github_pat_… or ghp_…)" });
+  }
+  if (issues.length > 0 || !repo || rootDir === null) {
+    res.status(400).json({ error: "Invalid GitHub settings", issues });
+    return;
+  }
+
+  const token = newToken ?? (await storedGitHubToken(req.projectId!, key));
+  if (!token) {
+    res.status(400).json({ error: "Paste a GitHub token (none is stored, or the stored one can't be read because SECRETS_KEY changed)" });
+    return;
+  }
+
+  const check = await checkConnection(token, repo, branch, rootDir);
+  if (!check.items[0]?.ok) {
+    // Can't even read the repo: don't save a connection that can't work
+    res.status(400).json({ error: `Can't use this repository: ${check.items[0]?.detail ?? "unknown error"}`, check });
+    return;
+  }
+
+  const project = await ProjectModel.findByIdAndUpdate(
+    req.projectId,
+    {
+      $set: {
+        github: { repo, branch, rootDir, tokenEncrypted: encryptSecret(token, key), tokenHint: token.slice(-4), check },
+      },
+    },
+    { returnDocument: "after" },
+  ).lean();
+  res.json({ project: projectView(project!) });
+});
+
+// POST /projects/:projectId/github/check -> run the connection check again with the stored token
+projectRouter.post("/github/check", async (req, res) => {
+  const key = secretsKeyOrFail(res);
+  if (!key) return;
+  const project = await ProjectModel.findById(req.projectId).lean();
+  if (!project?.github) {
+    res.status(400).json({ error: "No GitHub repository connected" });
+    return;
+  }
+  const token = await storedGitHubToken(req.projectId!, key);
+  if (!token) {
+    res.status(400).json({ error: "The stored token can't be read (SECRETS_KEY changed?): paste the token again" });
+    return;
+  }
+  const { repo, branch, rootDir } = project.github;
+  const check = await checkConnection(token, repo, branch, rootDir ?? "");
+  const updated = await ProjectModel.findByIdAndUpdate(req.projectId, { $set: { "github.check": check } }, { returnDocument: "after" }).lean();
+  res.json({ project: projectView(updated!) });
+});
+
+// DELETE /projects/:projectId/github -> disconnect (the token is deleted)
+projectRouter.delete("/github", async (req, res) => {
+  const project = await ProjectModel.findByIdAndUpdate(req.projectId, { $unset: { github: 1 } }, { returnDocument: "after" }).lean();
+  res.json({ project: projectView(project!) });
 });
 
 // POST /projects/:projectId/alerts/test ("Send test alert" button)

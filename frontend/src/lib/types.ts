@@ -17,11 +17,28 @@ export interface ProjectSummary {
   openIssues: number;
 }
 
+export interface GitHubCheckItem {
+  name: string;
+  ok: boolean;
+  detail: string;
+}
+
+/** The project's GitHub repo, for the AI fix agent. The token itself never reaches the browser. */
+export interface GitHubConnection {
+  repo: string;
+  branch: string;
+  rootDir: string;
+  /** Last 4 characters of the stored token */
+  tokenHint: string | null;
+  check: { ok: boolean; items: GitHubCheckItem[]; checkedAt: string | null } | null;
+}
+
 export interface Project {
   id: string;
   name: string;
   apiKey: string;
   alertWebhookUrl: string | null;
+  github: GitHubConnection | null;
   createdAt: string;
 }
 

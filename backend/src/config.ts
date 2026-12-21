@@ -37,6 +37,11 @@ const EnvSchema = z.object({
   EMBEDDING_MODEL: z.string().default("voyage-4"),
   /** Print every final AI prompt in the worker terminal (proof that no personal data is sent). Default: on in development */
   AI_LOG_PROMPTS: z.enum(["true", "false"]).optional(),
+
+  // --- AI fix agent (Phase 12) ---
+  /** Encrypts stored secrets (GitHub tokens): 64 hex characters (32 random bytes).
+   *  Without it, connecting a GitHub repo is off. Changing it makes stored tokens unreadable. */
+  SECRETS_KEY: optionalText.pipe(z.string().regex(/^[0-9a-f]{64}$/i, "must be 64 hex characters (see .env.example)").optional()),
 });
 
 const parsed = EnvSchema.safeParse(process.env);

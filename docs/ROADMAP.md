@@ -19,7 +19,7 @@
 
 **One-line pitch:** Tracewise catches every crash with the logs that led to it, groups a thousand duplicates into one issue, alerts you once, and uses AI to explain the likely cause, citing the code and past fixes it's based on.
 
-> After Phase 12, add **one measured line** to Impact (e.g. events/sec ingested, 1 issue + 1 alert for an N-event burst, 0 duplicates on retry). **Only numbers actually measured.**
+> After Phase 13 (Docker + burst test), add **one measured line** to Impact (e.g. events/sec ingested, 1 issue + 1 alert for an N-event burst, 0 duplicates on retry). **Only numbers actually measured.**
 
 ---
 
@@ -32,10 +32,11 @@
 | API framework | **Express 5** | User's choice |
 | Queue | **BullMQ on Redis** (Redis via WSL Ubuntu until Docker) | Burst absorption, retries |
 | Frontend | **React + Vite + TypeScript** | |
-| Docker | **Last phase only** (Phase 12) | Build the full site first |
+| Docker | **Last phase only** (Phase 13; the fix agent was moved before it on 2026-12-21) | Build the full site first |
 | API keys | **SDK keys are write-only** (`/api/v1`: send events/logs). Reading is only via `/api/dashboard` with user login (Phase 9). Sent as `x-api-key` (Node) or `?key=` (browser, Phase 7). **CORS `*` on `/api/v1` only**; no CORS on `/api/auth` / `/api/dashboard` | SDK keys are visible inside browser apps, so they must never be able to read data |
 | Language | TypeScript everywhere (backend, SDK, dashboard) | |
 | AI model (Phase 11) | **Any OpenAI-compatible chat API**, set in `.env` (`LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`). Default: **Groq** free tier (switched from NVIDIA NIM 2026-12-20: its free Kimi model timed out at 180 s); NVIDIA NIM still works by changing `.env`. **No paid Claude API** (user decision 2026-12-20) | Free; switching provider = changing 3 env vars |
+| Fix agent model (Phase 12) | Start with the same **Qwen model on Groq** as Phase 11 (`qwen/qwen3.8-27b`, user decision 2026-12-20); optional `AGENT_MODEL` in `.env` to try another model without code changes. **Starter choice**: which model to use long-term is decided later (optionally benchmark Qwen against one stronger model with `npm run test:agent` and compare fix rates) | Already works well on our root-cause task; tests decide whether a fix is accepted, so a weaker model only lowers the fix rate |
 | Embeddings (Phase 11) | **Voyage AI `voyage-4`**, 1024 dimensions (`VOYAGE_API_KEY`) | 200M free tokens; same vectors for all issues |
 
 ---
@@ -51,14 +52,15 @@
 | C5 | **Correlates errors + logs across services** by request ID | 5, 6 | demo `api` → `payments` (two processes). A crash in `payments` shows logs from **both** services with the same requestId | ✅ backend (`npm run test:correlation`) + real 2-service demo with SDK (`npm run test:sdk`: logs from api + payments under one requestId) + dashboard (9b: browser error shows api + payments logs of the same request) |
 | C6 | **Alerts once per issue** | 8 | 5,000-event burst → **exactly 1** webhook alert. Resolve → same error recurs → **exactly 1** more (regression) | ✅ `npm run test:alerts` (11/11) |
 | C7 | Context: **release, user, prior actions** | 6, 7, 9 | Issue/event view shows release, environment, user, and breadcrumbs (clicks, navigation, fetches, console) | ✅ Node + browser SDKs send, stored (`npm run test:sdk`, `npm run test:browser`) + dashboard (9b: release, environment, user, request ID, tags, click → navigation → console → fetch breadcrumbs) |
-| C8 | **Queue-based ingestion** absorbs bursts | 3, 12 | API returns `202` without touching MongoDB; burst test: API stays responsive while worker drains the queue | 🟡 API side ✅; worker drains 1,000 in 1.8 s after last send; final measurement Phase 12 |
+| C8 | **Queue-based ingestion** absorbs bursts | 3, 13 | API returns `202` without touching MongoDB; burst test: API stays responsive while worker drains the queue | 🟡 API side ✅; worker drains 1,000 in 1.8 s after last send; final measurement Phase 13 |
 | C9 | **Idempotent writes** | 3, 4 | Same eventId sent 5× → **1 event, eventCount = 1** (BullMQ jobId dedupe + unique `{projectId,eventId}` index) | ✅ queue layer (5× → 1 job) + DB layer (in-batch, later batch, 2 workers racing) |
 | C10 | AI summary **cites source lines** | 6, 11 | Summary contains citations that point at real stack frames with code context | ✅ `npm run test:ai` (2026-12-20, Groq): answer cites real frames [F#] with their code, incl. the crashing line; code context also in `npm run test:sdk` |
 | C11 | AI summary **cites logs** | 11 | Summary cites specific correlated log lines | ✅ `npm run test:ai`: answer cites log lines [L#] that are stored lines of the same request |
 | C12 | AI summary cites **similar past issues** via **vector search** | 11 | `$vectorSearch` on `issues.embedding` returns related issues; summary cites them | ✅ `npm run test:ai`: `$vectorSearch` found the resolved similar issue (similarity 0.93) and the answer cites it [I#] |
 | C13 | Cites **past fixes** | 9, 11 | Resolving an issue requires a fix note (+ optional commit/PR link); a later similar issue's summary quotes that fix | ✅ fix note required (`npm run test:dashboard` + 9b Resolve dialog); `npm run test:ai`: the cited past issue carries its fix note and the suggested fix builds on it |
 | C14 | **Removes personal data before any model sees it** | 10, 11 | Unit tests pass; event with email/card/token is stored redacted; the logged AI prompt contains no PII | ✅ `npm run test:pii` 20/20 (SDK + storage); `npm run test:ai`: the stored prompt sent to the model has no email/card/phone, only `[REDACTED:…]` markers |
-| C15 | Dockerised | 12 | `docker compose up` starts api, worker, dashboard, mongo, redis; full demo works | ⬜ |
+| C15 | Dockerised | 13 | `docker compose up` starts api, worker, dashboard, mongo, redis; full demo works | ⬜ |
+| C16 | *(planned extension, NOT in the resume text yet)* **AI fix agent** drafts pull requests for crashes | 12 | Planted bugs in the demo shop: clicking **"Fix the error"** on the issue page creates a **new branch** with the fix and a pull request on the demo repo; the branch's tests pass; after merging, the same request no longer crashes. Fix rate measured (e.g. "fixed 4 of 5 planted bugs") | ⬜ |
 
 ---
 
@@ -92,7 +94,7 @@ Each phase ends with **Done when**. Commit after each phase.
 
 ### Phase 4: Worker: fingerprinting, grouping, idempotency (C4, C9) ✅ (verified 2026-12-20 on a temporary local replica set)
 - `npm test`: 16/16 fingerprint unit tests. `npm run test:grouping`: 13/13 end-to-end checks (burst, 5× same id, shifted lines, different bug, regression rules, DB-level duplicates in-batch / later batch / two workers racing).
-- Burst of 1,000: all stored **1.8 s after the last send** with batching (was 20.6 s with one transaction per event). Producer (rate limit 500/s) is now the bottleneck; max worker throughput measured in Phase 12.
+- Burst of 1,000: all stored **1.8 s after the last send** with batching (was 20.6 s with one transaction per event). Producer (rate limit 500/s) is now the bottleneck; max worker throughput measured in Phase 13 (burst test).
 - Confirmed on the user's machine (replica set `rs0`): 1,671 queued jobs → **1 issue, eventCount 1,671, 1,671 events**, 0 failed, 334 events/s.
 - Separate process: `npm run worker`. Concurrency configurable. Retries with exponential backoff; failed jobs kept for inspection.
 - **Fingerprint** = sha256 of `exceptionType` + top 5 **in-app** frames as `function@normalizedFile` (**no line/column numbers**; file paths normalized: OS, install dir, protocol/host, query, bundler hashes). If no in-app frames: top 5 frames of any kind. If no frames at all: exceptionType + message with numbers/IDs/UUIDs replaced by placeholders.
@@ -211,28 +213,67 @@ Package `tracewise-sdk` in `sdk/` (TypeScript, **ESM only**: Node ≥ 22 can `re
   - Dashboard: "AI root-cause analysis" card on the issue page; citation chips open the cited frame / log line / past issue.
   - Tests: `backend` `npm test` (prompt builder + citation check unit tests); `npm run test:ai` (needs Atlas, keys, API + worker): bug A is analysed and resolved with a fix note, a similar bug B with PII in its logs must get an answer citing frames [F#] (C10), logs [L#] (C11), bug A via vector search [I#] (C12) whose text has the fix note (C13), and a stored prompt with no PII (C14).
 - Fix found while testing: if the API started while Redis was down, BullMQ kept its failed start-up forever (every event 503, `/health` 500) even after Redis came back. `src/queues.ts` now creates each API queue on first use and rebuilds it if its start-up failed; `/health` reports `redis: down` instead of crashing.
-- Security note: the Atlas database user has `atlasAdmin` for now; narrow it to `readWrite` on `tracewise` (+ search index rights) before Phase 12.
+- Security note: the Atlas database user has `atlasAdmin` for now; narrow it to `readWrite` on `tracewise` (+ search index rights) before the Docker phase (13), ideally sooner.
 - **Done when:** C10, C11, C12, C13, C14 checks pass on the demo.
 
-### Phase 12: Docker + proof (C8, C15)
+### Phase 12: AI fix agent (C16) ⬜ next (moved before Docker by user decision 2026-12-21; needs no Docker: tests run in GitHub Actions)
+- **Goal (user decision 2026-12-20):** a **"Fix the error"** button on the issue page. The agent makes the change on a **new branch** in the project's GitHub repo, opens a pull request, and the issue page tells the user to review and merge it. The agent never merges and never pushes to the main branch: the user merges.
+- **Ask:** the issue page shows "Want the agent to fix this? **Fix the error**"; the new-issue alert (Phase 8 webhook) carries the same link, so the user is asked as soon as the crash is tracked. Nothing happens without the click.
+- **Preview before anything is written (user decision 2026-12-20):** the click only *prepares* a fix: the worker reads the files via the GitHub API, applies the patch in memory and shows on the issue page the **diff** (red/green, per file), **why** (linked to the AI sources [F#]/[L#]), the **new test** that reproduces the crash, and **risk notes** (behaviour changes). Buttons: **Apply fix** (only now branch + commit + GitHub Actions), **Try another way** (optional hint from the user → new preview), **Cancel** (nothing on GitHub). Retries after red tests may only touch the **approved files**; needing any other file stops and asks for approval again. Every attempt (diff + test output) is kept on the issue page.
+- **Flow (tests run in GitHub Actions, user decision 2026-12-20: AI-written code never runs on the user's PC, where `.env` keys live):** Apply fix → BullMQ job (`agent` queue; the preview is its own job before this) → read the cited files from the repo (GitHub API) → model writes a small patch **plus a test that reproduces the crash** → commit to a new branch `tracewise/fix-<issueId>` → the repo's GitHub Actions workflow runs all tests → agent reads the result (checks API) → red: retry with the test output, max 3 attempts → green: open a **pull request** (issue link, AI cause, what changed, test result) → the issue page shows "Fix ready on branch `tracewise/fix-…`: review and merge" with the PR link (+ optional webhook message). Still red after 3 attempts: the issue page says the agent could not fix it and why (the branch is deleted).
+- **After the merge:** deploying is the repo's own job (e.g. auto-deploy on merge); Tracewise does not deploy. Tracewise then **confirms the fix in production**: no new events for the issue from the new release → "Fix confirmed"; the error comes back → reopened as a regression + alert (Phases 8–9). Tests green ≠ the whole site works: only what the tests cover is proven; the PR review and the production check are the safety nets.
+- **Requirements for a connected repo:** the code on GitHub; Settings → repo, branch, **root folder** (where the app lives in the repo, e.g. `demo-app/`, so stack-trace paths like `src/checkout/promo.ts` map to repo files) and a token; a GitHub Actions workflow that runs typecheck + lint + build + tests; the SDK's `release` = the **git commit id** (or tag), so the agent reads the exact code version that crashed.
+- **Where the agent learns what broke:** GitHub has only code; Tracewise supplies the error. Stack-trace file + line (at the release's commit) → the exact place in the repo; the request's logs + the AI analysis (Phase 11) → why.
+- **Repo awareness (so a 27B model makes safe changes):**
+  1. *Knowledge base per repo* (rebuilt only for changed files): **code map** from the TypeScript compiler (files, functions, types, imports/exports, who calls whom; no AI), **file summaries** written by the model (cached by file hash), **code search** (function-level embeddings with Voyage's code model in Atlas Vector Search; exact model name checked on Voyage's docs).
+  2. *Context per fix, assembled by code:* the crashing function, its callees, **all its callers**, the types it uses, existing tests for those files, AI analysis + logs + similar past fixes, and the repo's **`TRACEWISE.md` rules file** (the user's rules for the agent).
+  3. *Plan, then patch:* the model first writes a plan (cause, functions to change, affected callers, behaviour change, proving test); the plan is **checked against the code map** (functions exist, every caller handled) before any code is written; the patch must stay inside the plan.
+  4. *Checks in GitHub Actions:* typecheck (catches broken callers), lint, build, all tests + the new crash-reproducing test; **caller rule** (a changed signature must update every caller); coverage of the changed code shown as a warning in the preview.
+  5. *Preview shows an impact list* ("`applyPromo` is called from `charge()` and `checkout()`; both handled").
+- **Approved workflow (user, 2026-12-21)**, in addition to the above:
+  - *Setup check:* saving the repo settings verifies at once that the repo is readable, the token has the needed permissions and a GitHub Actions workflow exists; anything missing is named ("Token lacks 'Pull requests: write'").
+  - *Branch from the current `main`:* the crash came from the release commit, but the fix branch starts from today's `main`; if the approved lines changed since, the agent stops and shows a new preview.
+  - *Fix confirmed in production:* for events after the merge, Tracewise asks GitHub (compare API) whether the event's release commit contains the merge commit; releases with the fix and no new events for the issue → "Fix confirmed in production" (issue resolved, fix note saved for Phase 11); the error in a release that contains the fix → regression + alert.
+  - *Statuses on the issue page:* Not started → Preparing → Preview ready → Applying → Testing (n/3) → PR ready → Merged → Confirmed in production; or Couldn't fix it / Cancelled / Needs your approval again.
+  - *Failure cases:* Groq 429 → wait and retry ("waiting for the AI"); token expired or missing a permission → stop with the exact reason; plan/patch fails the safety checks 3 times → "Couldn't prepare a safe fix" + reasons; cancel during testing → branch deleted, no PR; bundled browser crash without source maps → "Can't map this stack trace to your files" (Phase 14).
+- **Build steps:** 12a demo-shop repo (tests, Actions workflow, `TRACEWISE.md`, planted bugs) + GitHub connection in Settings; 12b repo knowledge base (code map, summaries, code search); 12c preview (button, plan, plan check, patch, safety checks, diff, impact list); 12d apply (branch, commit, Actions, retries, PR, status card, webhook message, production confirmation); 12e `npm run test:agent` (planted bugs + hidden tests → fix rate).
+- **12a built (2026-12-21, not yet run):** demo shop = its own GitHub repo `Biswajeetray07/tracewise-demo-shop`, kept locally next to Error-Tracker in `../tracewise-demo-shop` (Express 5 + TS; `POST /checkout`, `POST /orders/:id/refund`; 5 planted bugs listed only in [demo-shop-bugs.md](demo-shop-bugs.md); visible tests that pass with the bugs; `.github/workflows/ci.yml` = typecheck + build + tests; `TRACEWISE.md` rules; release = git commit; SDK loaded from `TRACEWISE_SDK_DIR`). Tracewise: `SECRETS_KEY` (AES-256-GCM for stored tokens, `src/github/secrets.ts`), `Project.github` {repo, branch, rootDir, tokenEncrypted (select:false), tokenHint, check}, `PUT/DELETE /projects/:id/github` + `POST /github/check`, connection check without side effects (`src/github/connection.ts`: repo, branch, package.json in root folder, active workflow + Actions: read, and probes GitHub must reject: 422 = has Contents/Pull requests write, 403 = lacks it), Settings card "GitHub repository (AI fix agent)", unit tests `src/github/connection.test.ts`.
+- **Model:** Qwen on Groq (section 2). Free-tier tokens per minute are the main limit: send only the cited files (or the functions around the cited lines), and let the worker wait on 429.
+- **Repo setting:** each project gets a GitHub repo + token in its Settings page (token stored encrypted, never shown again, like the SDK key rules).
+- **Safety:** a dedicated **demo repo** on GitHub (the demo shop, with tests), not the Tracewise repo; access by a fine-grained token limited to that one repo (contents, pull requests: read/write; actions/checks: read); the demo repo has a GitHub Actions workflow that runs `npm test`; patch limited to files in the cited stack frames and a max size; the same PII scrubbing as Phase 11 before anything reaches the model; secrets never in the prompt.
+- **Test (`npm run test:agent`):** plant N known bugs in the demo shop (missing null check, wrong property, missing await, ...), crash each, run the agent, count PRs whose tests pass **and** that pass a **hidden test** the agent never sees (so a fix that only fools the visible tests does not count). Record the fix rate; that number (and only that) may go on the resume.
+- **Done when:** C16 passes with a measured fix rate; then add one honest line to the resume text (section 1).
+
+### Phase 13: Docker + proof (C8, C15) ⬜ (last phase, after the fix agent)
 - Note: the backend image needs the `sdk/` folder too (backend depends on `tracewise-sdk` for the scrubber, Phase 10): build it from the repo root and run `npm run build` in `sdk/` first.
 - Dockerfiles: api, worker, dashboard. `docker-compose.yml`: api, worker, dashboard, redis, mongo (`mongodb/mongodb-atlas-local` for local vector search).
 - **Burst test script:** send N events (e.g. 10,000, same stack, unique eventIds) + resend a subset with the same eventIds. Record: ingest rate, API p95 latency, queue drain time, issue count, eventCount, duplicates, alerts sent.
 - README: architecture diagram, setup, SDK usage, screenshots/GIF, **measured** numbers.
 - **Done when:** C15 passes; numbers recorded in README and added to the resume Impact line.
 
+### Phase 14: Ready for other websites (optional, after 12 and 13) ⬜
+Tracewise = a **platform with a drop-in SDK** (not a plugin): only the SDK goes inside a website; the platform runs separately. Any JS/TS website can use it once these exist:
+- **Publish the SDK** on npm (`npm install tracewise-sdk`) + a `<script>` build for plain HTML sites.
+- **Source maps:** Node apps run with `--enable-source-maps` (stack traces show `.ts` files and lines); bundled browser apps upload their source maps after each build (small CLI) and Tracewise maps `index-a1b2.js:1:48213` back to `src/...tsx:42` (needed for readable traces, the AI and the agent).
+- **Deploy Tracewise publicly** (live demo link): Atlas is already in the cloud; API, worker, dashboard and Redis on a host (free options checked when we get there). A deployed website can't send errors to `localhost`.
+- **Real-time view (user decision 2026-12-21):** errors already arrive in ~1–2 s and alerts are instant; what's missing is the dashboard updating by itself:
+  - **Live updates (SSE):** the worker publishes "issue created / event count changed / AI done" to Redis pub/sub; the API streams them to the open dashboard with Server-Sent Events (per project, login required); the issues list and issue page update without a refresh. (Moved here from the backlog.)
+  - **Live feed page:** a "Live" tab per project: errors and log lines as they arrive (pause / filter by service and level).
+  - **Uptime checks (optional):** Tracewise requests the site's URL every minute and alerts when it is down or slow. Works without the SDK but only sees up/down, not errors.
+- **Two connections, two jobs:** the **SDK** in the website's code sends the errors and logs (needed for everything); the **GitHub repo** in Settings gives the agent the code (needed only for fixes). GitHub alone gives Tracewise no errors.
+- No resume claim from this phase until its own check passes.
+
 ---
 
 ## 5. Later (backlog, decided 2026-12-20)
 
-**Not part of the locked scope and not resume claims.** Build only after Phases 0–12 are done, and only add one to the resume once it has its own passing check.
+**Not part of the locked scope and not resume claims.** Build only after Phases 0–13 are done, and only add one to the resume once it has its own passing check.
 
 | Extra | What it shows | Notes |
 |---|---|---|
 | Events-over-time chart | Bar chart on issue detail + small trend line per row in the issues list; spikes after a deploy stand out | Aggregate events by hour/day (`$group` on `timestamp`) |
 | Users affected | Count of distinct users per issue | Count distinct `user.id` per issue; keep it bounded (don't store an unbounded array on the issue) |
 | Overview page | New issues today, total events, top 5 noisiest issues, errors by release | Aggregation endpoints + one dashboard page |
-| Live updates (SSE) | Issues list / counts update without refresh | **Still undecided.** Worker publishes to Redis pub/sub → API streams to the dashboard |
 | Allowed origins per project | Browser keys only accepted from the project's own sites | Check `Origin` against a per-project list on `/api/v1` (today: any origin, capped by the rate limit) |
 
 ---
@@ -240,6 +281,7 @@ Package `tracewise-sdk` in `sdk/` (TypeScript, **ESM only**: Node ≥ 22 can `re
 ## 6. Rules
 
 1. No claim on the resume without its acceptance check passing.
-2. No numbers on the resume unless measured in Phase 12.
+2. No numbers on the resume unless measured (burst test: Phase 13; fix rate: Phase 12).
 3. Don't switch away from the locked decisions (section 2) without updating this file.
 4. Update the status table (section 3) at the end of every phase.
+5. Order (user decision 2026-12-21): Phase 12 = fix agent, then Phase 13 = Docker + burst test (C8, C15: needed for the current resume text, so it must still be done), then optional Phase 14. C16 is not on the resume until its check passes.

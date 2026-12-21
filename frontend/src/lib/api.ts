@@ -22,7 +22,7 @@ export function setUnauthorizedHandler(handler: () => void) {
 }
 
 export interface ApiOptions {
-  method?: "GET" | "POST" | "PATCH";
+  method?: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
   body?: unknown;
   signal?: AbortSignal;
 }

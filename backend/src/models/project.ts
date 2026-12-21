@@ -14,6 +14,31 @@ const projectSchema = new Schema(
     apiKey: { type: String, required: true, unique: true },
     /** Discord / Slack (or any) webhook that receives alerts. No URL = no alerts. */
     alertWebhookUrl: String,
+    /** The app's GitHub repo, for the AI fix agent (Phase 12). Not needed for error tracking. */
+    github: {
+      type: new Schema(
+        {
+          /** "owner/name" */
+          repo: { type: String, required: true },
+          /** Fix branches start from this branch, and pull requests target it */
+          branch: { type: String, required: true },
+          /** Folder of the app in the repo ("" = repo root); stack-trace paths are relative to it */
+          rootDir: { type: String, default: "" },
+          /** Fine-grained token, encrypted with SECRETS_KEY. Never returned by default, never sent to the browser. */
+          tokenEncrypted: { type: String, required: true, select: false },
+          /** Last 4 characters, so the dashboard can show which token is stored */
+          tokenHint: String,
+          /** Result of the last connection check */
+          check: {
+            ok: Boolean,
+            items: [{ _id: false, name: String, ok: Boolean, detail: String }],
+            checkedAt: Date,
+          },
+        },
+        { _id: false },
+      ),
+      default: undefined,
+    },
   },
   { timestamps: true },
 );

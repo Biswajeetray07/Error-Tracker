@@ -161,3 +161,6 @@ vite.config.ts.timestamp-*
 # Secrets kept outside .env (never commit)
 *.env
 *credentials*
+
+# The demo shop is its own GitHub repo (Phase 12): never part of the Tracewise repo
+/tracewise-demo-shop/

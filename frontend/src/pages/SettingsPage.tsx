@@ -1,8 +1,10 @@
 import { useState, type FormEvent } from "react";
 import { Button, Card, CodeBlock, CopyButton, ErrorBox } from "../components/ui";
 import { api, toApiError, type ApiError } from "../lib/api";
+import { dateTime } from "../lib/format";
 import { useProject } from "../lib/project-outlet";
 import { inputClass, labelClass } from "../lib/styles";
+import type { GitHubConnection } from "../lib/types";
 
 /** Where apps send their errors (shown in the setup snippets) */
 const INGEST_URL: string = import.meta.env.VITE_TRACEWISE_ENDPOINT ?? "http://localhost:4000";
@@ -18,8 +20,138 @@ export function SettingsPage() {
         <AlertsCard webhook={project.alertWebhookUrl} base={base} onSaved={reloadProject} />
         <RenameCard name={project.name} base={base} onSaved={reloadProject} />
       </div>
-      <SetupCard apiKey={project.apiKey} />
+      <div className="space-y-5">
+        <SetupCard apiKey={project.apiKey} />
+        <GitHubCard github={project.github} base={base} onSaved={reloadProject} />
+      </div>
     </div>
+  );
+}
+
+/** The app's GitHub repo, for the AI fix agent (not needed for error tracking) */
+function GitHubCard({ github, base, onSaved }: { github: GitHubConnection | null; base: string; onSaved: () => void }) {
+  const [repo, setRepo] = useState(github?.repo ?? "");
+  const [branch, setBranch] = useState(github?.branch ?? "main");
+  const [rootDir, setRootDir] = useState(github ? github.rootDir || "/" : "/");
+  const [token, setToken] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<ApiError | null>(null);
+
+  async function run(action: () => Promise<unknown>) {
+    setBusy(true);
+    setError(null);
+    try {
+      await action();
+      setToken("");
+      onSaved();
+    } catch (err) {
+      setError(toApiError(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const save = (e: FormEvent) => {
+    e.preventDefault();
+    const body = { repo, branch, rootDir, ...(token.trim() ? { token: token.trim() } : {}) };
+    void run(() => api(`${base}/github`, { method: "PUT", body }));
+  };
+
+  const disconnect = () => {
+    if (!window.confirm("Disconnect this repository? The stored token is deleted.")) return;
+    void run(() => api(`${base}/github`, { method: "DELETE" }));
+  };
+
+  return (
+    <Card title="GitHub repository (AI fix agent)">
+      <form onSubmit={save} className="space-y-3">
+        <p className="text-sm text-slate-600">
+          Only needed for <strong>"Fix the error"</strong>: the agent reads your code, makes the fix on a new branch and opens a pull request.
+          It never merges and never touches your main branch. Error tracking works without this.
+        </p>
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="sm:col-span-2">
+            <label className={labelClass} htmlFor="gh-repo">
+              Repository
+            </label>
+            <input id="gh-repo" className={inputClass} value={repo} onChange={(e) => setRepo(e.target.value)} placeholder="owner/name or https://github.com/owner/name" required />
+          </div>
+          <div>
+            <label className={labelClass} htmlFor="gh-branch">
+              Main branch
+            </label>
+            <input id="gh-branch" className={inputClass} value={branch} onChange={(e) => setBranch(e.target.value)} required />
+          </div>
+          <div>
+            <label className={labelClass} htmlFor="gh-root">
+              Root folder of the app
+            </label>
+            <input id="gh-root" className={inputClass} value={rootDir} onChange={(e) => setRootDir(e.target.value)} placeholder="/ or e.g. apps/shop" />
+          </div>
+          <div className="sm:col-span-2">
+            <label className={labelClass} htmlFor="gh-token">
+              Token {github?.tokenHint && <span className="font-normal text-slate-500">(stored: …{github.tokenHint}; leave empty to keep it)</span>}
+            </label>
+            <input
+              id="gh-token"
+              type="password"
+              autoComplete="off"
+              className={inputClass}
+              value={token}
+              onChange={(e) => setToken(e.target.value)}
+              placeholder={github ? "Paste a new token to replace the stored one" : "github_pat_…"}
+              required={!github}
+            />
+            <p className="mt-1 text-xs text-slate-500">
+              A{" "}
+              <a className="text-indigo-700 hover:underline" href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noreferrer noopener">
+                fine-grained token
+              </a>{" "}
+              for this one repository with <strong>Contents: Read and write</strong>, <strong>Pull requests: Read and write</strong> and{" "}
+              <strong>Actions: Read</strong>. Stored encrypted; never shown again.
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <Button type="submit" variant="primary" disabled={busy}>
+            {busy ? "Checking…" : github ? "Save and check" : "Connect"}
+          </Button>
+          {github && (
+            <>
+              <Button disabled={busy} onClick={() => void run(() => api(`${base}/github/check`, { method: "POST" }))}>
+                Check again
+              </Button>
+              <Button variant="danger" disabled={busy} onClick={disconnect}>
+                Disconnect
+              </Button>
+            </>
+          )}
+        </div>
+        <ErrorBox error={error} />
+
+        {github?.check && (
+          <div className={`rounded-md border px-3 py-2 ${github.check.ok ? "border-emerald-200 bg-emerald-50" : "border-amber-200 bg-amber-50"}`}>
+            <p className="mb-1 text-sm font-medium text-slate-900">
+              {github.check.ok ? "Ready for the fix agent" : "Not ready yet: fix the items marked ✗"}
+              {github.check.checkedAt && <span className="font-normal text-slate-500"> · checked {dateTime(github.check.checkedAt)}</span>}
+            </p>
+            <ul className="space-y-0.5 text-sm">
+              {github.check.items.map((item) => (
+                <li key={item.name} className="flex gap-2">
+                  <span className={item.ok ? "text-emerald-700" : "text-red-700"}>{item.ok ? "✓" : "✗"}</span>
+                  <span>
+                    <span className="font-medium text-slate-800">{item.name}</span>
+                    <span className="text-slate-600">: {item.detail}</span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </form>
+    </Card>
   );
 }
 
