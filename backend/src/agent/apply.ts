@@ -15,7 +15,7 @@ import { chat, type ChatMessage } from "../ai/llm.js";
 import { withRetry } from "../ai/retry.js";
 import { issueUrl } from "../alerts/deliver.js";
 import { aiConfig, config } from "../config.js";
-import { decryptSecret } from "../github/secrets.js";
+import { repoToken } from "../github/repo-token.js";
 import { FixModel, IssueModel, ProjectModel, type FixStatus } from "../models/index.js";
 import { failedOutput, runsForCommit, runsVerdict } from "./ci.js";
 import { diffLines } from "./diff.js";
@@ -52,18 +52,12 @@ export interface Repo {
   toRepo: (path: string) => string;
 }
 
-/** The project's repo and its decrypted GitHub token (never leaves the worker) */
+/** The project's repo and a GitHub token for it (never leaves the worker) */
 export async function connect(projectId: string): Promise<Repo> {
-  const project = await ProjectModel.findById(projectId).select("+github.tokenEncrypted").lean();
+  const project = await ProjectModel.findById(projectId).lean();
   const gh = project?.github;
   if (!gh) throw new PermanentAiError("The GitHub repository was disconnected (Settings)");
-  if (!config.SECRETS_KEY) throw new PermanentAiError("SECRETS_KEY is not set in backend/.env");
-  let token: string;
-  try {
-    token = decryptSecret(gh.tokenEncrypted, config.SECRETS_KEY);
-  } catch {
-    throw new PermanentAiError("The stored GitHub token can't be read (SECRETS_KEY changed?): paste it again in Settings");
-  }
+  const token = await repoToken(gh);
   const rootDir = gh.rootDir ?? "";
   return { token, repo: gh.repo, rules: project.codeIndex?.rules ?? null, toRepo: (p) => (rootDir ? `${rootDir}/${p}` : p) };
 }

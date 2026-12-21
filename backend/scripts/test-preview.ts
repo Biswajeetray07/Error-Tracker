@@ -16,7 +16,7 @@ import { diffLines, formatDiff } from "../src/agent/diff.js";
 import { aiConfig, config } from "../src/config.js";
 import { connectDB, disconnectDB } from "../src/db.js";
 import { github, repoPath } from "../src/github/client.js";
-import { decryptSecret } from "../src/github/secrets.js";
+import { repoToken } from "../src/github/repo-token.js";
 import { branchHead } from "../src/agent/repo.js";
 import { EventModel, FixModel, IssueModel, ProjectModel } from "../src/models/index.js";
 import { Checks } from "./lib/client.js";
@@ -32,13 +32,12 @@ async function agentBranches(token: string, repo: string): Promise<string[]> {
 
 async function main() {
   if (!aiConfig.summaries || !aiConfig.embeddings) throw new Error("Set LLM_API_KEY, LLM_MODEL and VOYAGE_API_KEY in backend/.env first.");
-  if (!config.SECRETS_KEY) throw new Error("Set SECRETS_KEY in backend/.env first.");
   const name = process.argv[2] ?? "Demo Shop";
   await connectDB();
-  const project = await ProjectModel.findOne({ name, github: { $exists: true } }).select("+github.tokenEncrypted").lean();
+  const project = await ProjectModel.findOne({ name, github: { $exists: true } }).lean();
   if (!project?.github) throw new Error(`No project named "${name}" with a connected GitHub repo. Connect it in Settings first.`);
   const gh = project.github;
-  const token = decryptSecret(gh.tokenEncrypted, config.SECRETS_KEY);
+  const token = await repoToken(gh);
 
   const event = await EventModel.findOne({ projectId: project._id, message: /reading 'percent'/ }).sort({ timestamp: -1 }).lean();
   if (!event) throw new Error("No SPRING20 crash yet: start the shop (npm start) and send bug 1 from docs/demo-shop-bugs.md, then run this again.");

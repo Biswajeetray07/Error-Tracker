@@ -19,8 +19,10 @@ import { getEventContext } from "../services/event-context.js";
 import { sendTestAlert } from "../alerts/deliver.js";
 import { markAiPending } from "../ai/analyze.js";
 import { aiConfig, config } from "../config.js";
-import { checkConnection, isValidBranch, looksLikeGitHubToken, normalizeRootDir, parseRepo } from "../github/connection.js";
-import { decryptSecret, encryptSecret } from "../github/secrets.js";
+import { checkConnection, isValidBranch, normalizeRootDir, parseRepo } from "../github/connection.js";
+import { readTicket, signTicket } from "../github/app-auth.js";
+import { authorizeUrl, githubAppEnabled, installUrl, installationToken, userRepos, userTokenFromCode } from "../github/app.js";
+import { repoToken } from "../github/repo-token.js";
 import { agentJobId, aiJobId } from "../jobs.js";
 import { agentQueue, aiQueue } from "../queues.js";
 import { forgetKnowledge, loadCodeMap, markKnowledgeQueued } from "../agent/knowledge.js";
@@ -28,7 +30,7 @@ import { deleteBranch } from "../agent/git-write.js";
 
 /**
  * Read/manage API for the dashboard. Every route needs a login session
- * (cookie), and every /projects/:projectId route checks that the logged-in
+ * (access token, src/auth), and every /projects/:projectId route checks that the logged-in
  * user owns the project.
  *
  * SECURITY: these routes never accept the SDK's x-api-key. That key is
@@ -50,7 +52,7 @@ interface GitHubSettingsDoc {
   repo: string;
   branch: string;
   rootDir?: string | null;
-  tokenHint?: string | null;
+  installationId?: number | null;
   check?: { ok?: boolean | null; items?: { name?: string | null; ok?: boolean | null; detail?: string | null }[]; checkedAt?: Date | null } | null;
 }
 
@@ -112,13 +114,14 @@ function projectView(p: {
     name: p.name,
     apiKey: p.apiKey,
     alertWebhookUrl: p.alertWebhookUrl ?? null,
-    // Built field by field: the encrypted token must never reach the browser
+    // Built field by field
     github: p.github
       ? {
           repo: p.github.repo,
           branch: p.github.branch,
           rootDir: p.github.rootDir ?? "",
-          tokenHint: p.github.tokenHint ?? null,
+          /** false = connected before "Connect with GitHub" existed (pasted token, no longer used): connect again */
+          viaApp: Boolean(p.github.installationId),
           check: p.github.check
             ? {
                 ok: Boolean(p.github.check.ok),
@@ -240,97 +243,179 @@ projectRouter.post("/rotate-key", async (req, res) => {
 // --- GitHub connection (AI fix agent, Phase 12) -----------------------------------
 
 const GitHubSettingsSchema = z.object({
-  /** "owner/name" or the repo's GitHub URL */
-  repo: z.string().trim().min(3).max(200),
-  branch: z.string().trim().min(1).max(200).default("main"),
+  branch: z.string().trim().min(1).max(200),
   /** Folder of the app inside the repo; "" or "/" = the repo root */
   rootDir: z.string().trim().max(300).default(""),
-  /** New token. Leave out to keep the stored one. */
-  token: z.string().trim().max(400).optional(),
 });
 
-function secretsKeyOrFail(res: Response): string | null {
-  if (config.SECRETS_KEY) return config.SECRETS_KEY;
-  res.status(400).json({ error: "Set SECRETS_KEY in backend/.env first (see .env.example), then restart the API" });
-  return null;
+type StoredGitHub = GitHubSettingsDoc;
+
+async function storedGitHub(projectId: string): Promise<StoredGitHub | null> {
+  return (await ProjectModel.findById(projectId).lean())?.github ?? null;
 }
 
-/** The stored token, decrypted; null if there is none or it can't be read (SECRETS_KEY changed). */
-async function storedGitHubToken(projectId: string, key: string): Promise<string | null> {
-  const project = await ProjectModel.findById(projectId).select("+github.tokenEncrypted").lean();
-  const encrypted = project?.github?.tokenEncrypted;
-  if (!encrypted) return null;
+/** A 1-hour token for the connected repo, or the reason there is none */
+async function currentToken(gh: StoredGitHub | null): Promise<{ token: string } | { error: string }> {
+  if (!gh) return { error: "No GitHub repository connected" };
   try {
-    return decryptSecret(encrypted, key);
-  } catch {
-    return null;
+    return { token: await repoToken(gh) };
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : String(err) };
   }
 }
 
-// PUT /projects/:projectId/github { repo, branch, rootDir, token? } -> check the connection, then save it
+/** Save a checked connection; a new repo or folder forgets the old knowledge; a ready one builds it */
+async function saveConnection(res: Response, projectId: string, github: { repo: string; branch: string; rootDir: string; installationId: number; check: { ok: boolean } }) {
+  const previous = (await ProjectModel.findById(projectId).lean())?.github;
+  if (previous && (previous.repo !== github.repo || (previous.rootDir ?? "") !== github.rootDir)) await forgetKnowledge(projectId);
+
+  const project = await ProjectModel.findByIdAndUpdate(projectId, { $set: { github } }, { returnDocument: "after" }).lean();
+
+  // Connected and ready: build (or refresh) the agent's knowledge of the code in the background.
+  // Unchanged files are cached, so saving again costs almost nothing.
+  if (github.check.ok && (await queueKnowledgeBuild(projectId))) {
+    res.json({ project: projectView((await ProjectModel.findById(projectId).lean())!) });
+    return;
+  }
+  res.json({ project: projectView(project!) });
+}
+
+/** 400 with the problems, or the cleaned-up repo, branch and folder */
+function checkSettings(res: Response, input: { repo: string; branch: string; rootDir: string }): { repo: string; branch: string; rootDir: string } | null {
+  const repo = parseRepo(input.repo);
+  const rootDir = normalizeRootDir(input.rootDir);
+  const issues = [
+    ...(repo ? [] : [{ path: "repo", message: 'Use "owner/name"' }]),
+    ...(isValidBranch(input.branch) ? [] : [{ path: "branch", message: "Not a valid branch name" }]),
+    ...(rootDir === null ? [{ path: "rootDir", message: "Must be a folder inside the repository" }] : []),
+  ];
+  if (issues.length > 0 || !repo || rootDir === null) {
+    res.status(400).json({ error: "Invalid GitHub settings", issues });
+    return null;
+  }
+  return { repo, branch: input.branch, rootDir };
+}
+
+// PUT /projects/:projectId/github { branch, rootDir } -> change the connected repo's branch or app folder, check, save.
+// (Another repository: Connect with GitHub again.)
 projectRouter.put("/github", async (req, res) => {
-  const key = secretsKeyOrFail(res);
-  if (!key) return;
   const parsed = GitHubSettingsSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: "Invalid GitHub settings", issues: formatIssues(parsed.error) });
     return;
   }
-
-  const repo = parseRepo(parsed.data.repo);
-  const rootDir = normalizeRootDir(parsed.data.rootDir);
-  const { branch } = parsed.data;
-  const issues = [
-    ...(repo ? [] : [{ path: "repo", message: 'Use "owner/name" or the repository URL' }]),
-    ...(isValidBranch(branch) ? [] : [{ path: "branch", message: "Not a valid branch name" }]),
-    ...(rootDir === null ? [{ path: "rootDir", message: "Must be a folder inside the repository" }] : []),
-  ];
-  const newToken = parsed.data.token || undefined;
-  if (newToken && !looksLikeGitHubToken(newToken)) {
-    issues.push({ path: "token", message: "Doesn't look like a GitHub token (github_pat_… or ghp_…)" });
-  }
-  if (issues.length > 0 || !repo || rootDir === null) {
-    res.status(400).json({ error: "Invalid GitHub settings", issues });
+  const stored = await storedGitHub(req.projectId!);
+  const current = await currentToken(stored);
+  if ("error" in current) {
+    res.status(400).json({ error: current.error });
     return;
   }
+  const settings = checkSettings(res, { repo: stored!.repo, ...parsed.data });
+  if (!settings) return;
 
-  const token = newToken ?? (await storedGitHubToken(req.projectId!, key));
-  if (!token) {
-    res.status(400).json({ error: "Paste a GitHub token (none is stored, or the stored one can't be read because SECRETS_KEY changed)" });
-    return;
-  }
-
-  const check = await checkConnection(token, repo, branch, rootDir);
+  const check = await checkConnection(current.token, settings.repo, settings.branch, settings.rootDir);
   if (!check.items[0]?.ok) {
     // Can't even read the repo: don't save a connection that can't work
     res.status(400).json({ error: `Can't use this repository: ${check.items[0]?.detail ?? "unknown error"}`, check });
     return;
   }
+  await saveConnection(res, req.projectId!, { ...settings, installationId: stored!.installationId!, check });
+});
 
-  // Another repo or folder: the agent's knowledge of the old code goes
-  const previous = (await ProjectModel.findById(req.projectId).lean())?.github;
-  if (previous && (previous.repo !== repo || (previous.rootDir ?? "") !== rootDir)) await forgetKnowledge(req.projectId!);
+// --- "Connect with GitHub" (the Tracewise GitHub App; flow explained in github/app-auth.ts) ---
 
-  const project = await ProjectModel.findByIdAndUpdate(
-    req.projectId,
-    {
-      $set: {
-        github: { repo, branch, rootDir, tokenEncrypted: encryptSecret(token, key), tokenHint: token.slice(-4), check },
-      },
-    },
-    { returnDocument: "after" },
-  ).lean();
+const ticketSecret = new TextEncoder().encode(config.JWT_SECRET);
 
-  // Connected and ready: build (or refresh) the agent's knowledge of the code in the background.
-  // Unchanged files are cached, so saving again costs almost nothing.
-  if (check.ok) {
-    const queued = await queueKnowledgeBuild(req.projectId!);
-    if (queued) {
-      res.json({ project: projectView((await ProjectModel.findById(req.projectId).lean())!) });
-      return;
-    }
+// GET /projects/:projectId/github/app -> is "Connect with GitHub" set up? + the GitHub sign-in link for this project
+projectRouter.get("/github/app", async (req, res) => {
+  if (!githubAppEnabled) {
+    res.json({ enabled: false });
+    return;
   }
-  res.json({ project: projectView(project!) });
+  const state = await signTicket(ticketSecret, { purpose: "github-authorize", projectId: req.projectId!, userId: req.userId!, choices: [] });
+  res.json({ enabled: true, authorizeUrl: authorizeUrl(state), installUrl: installUrl() });
+});
+
+const AppReposSchema = z.object({ code: z.string().trim().min(1).max(200), state: z.string().trim().min(1).max(4000) });
+
+// POST /projects/:projectId/github/app/repos { code, state } -> the repos this GitHub user installed the app on
+projectRouter.post("/github/app/repos", async (req, res) => {
+  if (!githubAppEnabled) {
+    res.status(400).json({ error: "Connect with GitHub is not set up on this server (GITHUB_APP_* in backend/.env)" });
+    return;
+  }
+  const parsed = AppReposSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid sign-in answer from GitHub", issues: formatIssues(parsed.error) });
+    return;
+  }
+  const expected = { purpose: "github-authorize" as const, projectId: req.projectId!, userId: req.userId! };
+  if (!(await readTicket(ticketSecret, parsed.data.state, expected))) {
+    res.status(400).json({ error: "This GitHub sign-in expired or was started elsewhere: click Connect with GitHub again" });
+    return;
+  }
+
+  let repos: Awaited<ReturnType<typeof userRepos>>;
+  try {
+    repos = await userRepos(await userTokenFromCode(parsed.data.code));
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+    return;
+  }
+  // The repos go back inside a signed ticket: connecting is only allowed for one of them
+  const ticket = await signTicket(ticketSecret, {
+    purpose: "github-connect",
+    projectId: req.projectId!,
+    userId: req.userId!,
+    choices: repos.map((r) => ({ installationId: r.installationId, repo: r.repo })),
+  });
+  res.json({
+    repos: repos.map((r) => ({ repo: r.repo, account: r.account, defaultBranch: r.defaultBranch, private: r.private })),
+    ticket,
+    installUrl: installUrl(),
+  });
+});
+
+const AppConnectSchema = z.object({
+  ticket: z.string().trim().min(1).max(20_000),
+  repo: z.string().trim().min(3).max(200),
+  branch: z.string().trim().min(1).max(200),
+  rootDir: z.string().trim().max(300).default(""),
+});
+
+// POST /projects/:projectId/github/app/connect { ticket, repo, branch, rootDir } -> check the connection, then save it
+projectRouter.post("/github/app/connect", async (req, res) => {
+  const parsed = AppConnectSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid GitHub settings", issues: formatIssues(parsed.error) });
+    return;
+  }
+  const ticket = await readTicket(ticketSecret, parsed.data.ticket, { purpose: "github-connect", projectId: req.projectId!, userId: req.userId! });
+  if (!ticket) {
+    res.status(400).json({ error: "This GitHub sign-in expired: click Connect with GitHub again" });
+    return;
+  }
+  const choice = ticket.choices.find((c) => c.repo === parsed.data.repo);
+  if (!choice) {
+    res.status(400).json({ error: "Pick one of the repositories listed (the ones Tracewise is installed on)" });
+    return;
+  }
+  const settings = checkSettings(res, parsed.data);
+  if (!settings) return;
+
+  let token: string;
+  try {
+    token = await installationToken(choice.installationId);
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+    return;
+  }
+  const check = await checkConnection(token, settings.repo, settings.branch, settings.rootDir);
+  if (!check.items[0]?.ok) {
+    res.status(400).json({ error: `Can't use this repository: ${check.items[0]?.detail ?? "unknown error"}`, check });
+    return;
+  }
+  await saveConnection(res, req.projectId!, { ...settings, installationId: choice.installationId, check });
 });
 
 /** Queue a knowledge build; false if Redis is down (the Settings page then offers "Build") */
@@ -393,27 +478,21 @@ projectRouter.get("/github/knowledge", async (req, res) => {
   });
 });
 
-// POST /projects/:projectId/github/check -> run the connection check again with the stored token
+// POST /projects/:projectId/github/check -> run the connection check again
 projectRouter.post("/github/check", async (req, res) => {
-  const key = secretsKeyOrFail(res);
-  if (!key) return;
-  const project = await ProjectModel.findById(req.projectId).lean();
-  if (!project?.github) {
-    res.status(400).json({ error: "No GitHub repository connected" });
+  const stored = await storedGitHub(req.projectId!);
+  const current = await currentToken(stored);
+  if ("error" in current) {
+    res.status(400).json({ error: current.error });
     return;
   }
-  const token = await storedGitHubToken(req.projectId!, key);
-  if (!token) {
-    res.status(400).json({ error: "The stored token can't be read (SECRETS_KEY changed?): paste the token again" });
-    return;
-  }
-  const { repo, branch, rootDir } = project.github;
-  const check = await checkConnection(token, repo, branch, rootDir ?? "");
+  const { repo, branch, rootDir } = stored!;
+  const check = await checkConnection(current.token, repo, branch, rootDir ?? "");
   const updated = await ProjectModel.findByIdAndUpdate(req.projectId, { $set: { "github.check": check } }, { returnDocument: "after" }).lean();
   res.json({ project: projectView(updated!) });
 });
 
-// DELETE /projects/:projectId/github -> disconnect (the token is deleted)
+// DELETE /projects/:projectId/github -> disconnect (the Tracewise app stays installed on GitHub until the owner removes it there)
 projectRouter.delete("/github", async (req, res) => {
   await forgetKnowledge(req.projectId!);
   const project = await ProjectModel.findByIdAndUpdate(req.projectId, { $unset: { github: 1 } }, { returnDocument: "after" }).lean();
@@ -776,11 +855,11 @@ projectRouter.post("/issues/:issueId/fix/cancel", async (req, res) => {
   }
   // Cancelled while testing: delete the agent's branch (no pull request was opened yet).
   // If this fails, the worker deletes it when it next looks at the fix.
-  if (fix.fixBranch && config.SECRETS_KEY) {
-    const project = await ProjectModel.findById(req.projectId).lean();
-    const token = await storedGitHubToken(req.projectId!, config.SECRETS_KEY);
-    if (project?.github && token) {
-      await deleteBranch(token, project.github.repo, fix.fixBranch).catch((err: unknown) => {
+  if (fix.fixBranch) {
+    const stored = await storedGitHub(req.projectId!);
+    const current = await currentToken(stored);
+    if (stored && "token" in current) {
+      await deleteBranch(current.token, stored.repo, fix.fixBranch).catch((err: unknown) => {
         console.error(`Could not delete ${fix.fixBranch}: ${err instanceof Error ? err.message : err}`);
       });
     }

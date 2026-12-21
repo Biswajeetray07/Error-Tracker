@@ -164,3 +164,6 @@ vite.config.ts.timestamp-*
 
 # The demo shop is its own GitHub repo (Phase 12): never part of the Tracewise repo
 /tracewise-demo-shop/
+
+# Private keys (GitHub App .pem): never commit
+*.pem

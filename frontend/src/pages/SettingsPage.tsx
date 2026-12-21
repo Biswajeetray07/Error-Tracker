@@ -6,6 +6,7 @@ import { useProject } from "../lib/project-outlet";
 import { inputClass, labelClass } from "../lib/styles";
 import type { CodeIndex, GitHubConnection, KnowledgeFile, KnowledgeUse } from "../lib/types";
 import { useApi } from "../lib/useApi";
+import { GITHUB_PROJECT_KEY } from "./GitHubCallbackPage";
 
 /** Where apps send their errors (shown in the setup snippets) */
 const INGEST_URL: string = import.meta.env.VITE_TRACEWISE_ENDPOINT ?? "http://localhost:4000";
@@ -23,18 +24,31 @@ export function SettingsPage() {
       </div>
       <div className="space-y-5">
         <SetupCard apiKey={project.apiKey} />
-        <GitHubCard github={project.github} codeIndex={project.codeIndex} base={base} onSaved={reloadProject} />
+        <GitHubCard projectId={project.id} github={project.github} codeIndex={project.codeIndex} base={base} onSaved={reloadProject} />
       </div>
     </div>
   );
 }
 
 /** The app's GitHub repo, for the AI fix agent (not needed for error tracking) */
-function GitHubCard({ github, codeIndex, base, onSaved }: { github: GitHubConnection | null; codeIndex: CodeIndex | null; base: string; onSaved: () => void }) {
-  const [repo, setRepo] = useState(github?.repo ?? "");
+function GitHubCard({
+  projectId,
+  github,
+  codeIndex,
+  base,
+  onSaved,
+}: {
+  projectId: string;
+  github: GitHubConnection | null;
+  codeIndex: CodeIndex | null;
+  base: string;
+  onSaved: () => void;
+}) {
+  /** Is "Connect with GitHub" (the Tracewise GitHub App) set up on this server? null = still asking */
+  const app = useApi<{ enabled: boolean }>(`${base}/github/app`);
+  const appEnabled = app.data ? app.data.enabled : null;
   const [branch, setBranch] = useState(github?.branch ?? "main");
   const [rootDir, setRootDir] = useState(github ? github.rootDir || "/" : "/");
-  const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
 
@@ -43,7 +57,6 @@ function GitHubCard({ github, codeIndex, base, onSaved }: { github: GitHubConnec
     setError(null);
     try {
       await action();
-      setToken("");
       onSaved();
     } catch (err) {
       setError(toApiError(err));
@@ -54,85 +67,100 @@ function GitHubCard({ github, codeIndex, base, onSaved }: { github: GitHubConnec
 
   const save = (e: FormEvent) => {
     e.preventDefault();
-    const body = { repo, branch, rootDir, ...(token.trim() ? { token: token.trim() } : {}) };
-    void run(() => api(`${base}/github`, { method: "PUT", body }));
+    void run(() => api(`${base}/github`, { method: "PUT", body: { branch, rootDir } }));
   };
 
   const disconnect = () => {
-    if (!window.confirm("Disconnect this repository? The stored token is deleted.")) return;
+    if (!window.confirm("Disconnect this repository? The Tracewise app stays installed on GitHub until you remove it there.")) return;
     void run(() => api(`${base}/github`, { method: "DELETE" }));
   };
 
+  /** Off to GitHub: sign in, pick the repo (GitHubCallbackPage finishes it). A fresh link: it is valid 15 minutes. */
+  const connectWithGitHub = () =>
+    void run(async () => {
+      const fresh = await api<{ enabled: boolean; authorizeUrl?: string }>(`${base}/github/app`);
+      if (!fresh.authorizeUrl) throw new Error("Connect with GitHub is not set up on this server");
+      sessionStorage.setItem(GITHUB_PROJECT_KEY, projectId);
+      window.location.assign(fresh.authorizeUrl);
+    });
+
+  const connectedViaApp = github?.viaApp === true;
   return (
     <Card title="GitHub repository (AI fix agent)">
-      <form onSubmit={save} className="space-y-3">
+      <div className="space-y-3">
         <p className="text-sm text-slate-600">
           Only needed for <strong>"Fix the error"</strong>: the agent reads your code, makes the fix on a new branch and opens a pull request.
           It never merges and never touches your main branch. Error tracking works without this.
         </p>
 
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div className="sm:col-span-2">
-            <label className={labelClass} htmlFor="gh-repo">
-              Repository
-            </label>
-            <input id="gh-repo" className={inputClass} value={repo} onChange={(e) => setRepo(e.target.value)} placeholder="owner/name or https://github.com/owner/name" required />
-          </div>
-          <div>
-            <label className={labelClass} htmlFor="gh-branch">
-              Main branch
-            </label>
-            <input id="gh-branch" className={inputClass} value={branch} onChange={(e) => setBranch(e.target.value)} required />
-          </div>
-          <div>
-            <label className={labelClass} htmlFor="gh-root">
-              Root folder of the app
-            </label>
-            <input id="gh-root" className={inputClass} value={rootDir} onChange={(e) => setRootDir(e.target.value)} placeholder="/ or e.g. apps/shop" />
-          </div>
-          <div className="sm:col-span-2">
-            <label className={labelClass} htmlFor="gh-token">
-              Token {github?.tokenHint && <span className="font-normal text-slate-500">(stored: …{github.tokenHint}; leave empty to keep it)</span>}
-            </label>
-            <input
-              id="gh-token"
-              type="password"
-              autoComplete="off"
-              className={inputClass}
-              value={token}
-              onChange={(e) => setToken(e.target.value)}
-              placeholder={github ? "Paste a new token to replace the stored one" : "github_pat_…"}
-              required={!github}
-            />
-            <p className="mt-1 text-xs text-slate-500">
-              A{" "}
-              <a className="text-indigo-700 hover:underline" href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noreferrer noopener">
-                fine-grained token
-              </a>{" "}
-              for this one repository with <strong>Contents: Read and write</strong>, <strong>Pull requests: Read and write</strong> and{" "}
-              <strong>Actions: Read</strong>. Stored encrypted; never shown again.
-            </p>
-          </div>
-        </div>
+        {appEnabled === false && (
+          <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+            Connect with GitHub is not set up on this server: add the <code className="font-mono">GITHUB_APP_*</code> values to{" "}
+            <code className="font-mono">backend/.env</code> (see docs/github-app.md) and restart the API and the worker.
+          </p>
+        )}
+        <ErrorBox error={app.error} />
 
-        <div className="flex flex-wrap gap-2">
-          <Button type="submit" variant="primary" disabled={busy}>
-            {busy ? "Checking…" : github ? "Save and check" : "Connect"}
+        {github && !connectedViaApp && (
+          <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+            <strong>{github.repo}</strong> was connected with a token, which Tracewise no longer uses. Click <strong>Connect with GitHub</strong> to
+            connect it again.
+          </p>
+        )}
+
+        {connectedViaApp && (
+          <p className="text-sm text-slate-700">
+            <strong>{github.repo}</strong>, connected with GitHub (the Tracewise app). No token is stored: GitHub gives the agent a 1-hour key when it
+            needs one.
+          </p>
+        )}
+        {!github && appEnabled && (
+          <p className="text-sm text-slate-700">Sign in with GitHub, install Tracewise on your repository and pick it. No token to create or copy.</p>
+        )}
+
+        {appEnabled && (
+          <Button variant={connectedViaApp ? "secondary" : "primary"} disabled={busy} onClick={connectWithGitHub}>
+            {connectedViaApp ? "Connect another repository with GitHub" : "Connect with GitHub"}
           </Button>
-          {github && (
-            <>
+        )}
+
+        {connectedViaApp && (
+          <form onSubmit={save} className="space-y-3 border-t border-slate-100 pt-3">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className={labelClass} htmlFor="gh-branch">
+                  Main branch
+                </label>
+                <input id="gh-branch" className={inputClass} value={branch} onChange={(e) => setBranch(e.target.value)} required />
+              </div>
+              <div>
+                <label className={labelClass} htmlFor="gh-root">
+                  Root folder of the app
+                </label>
+                <input id="gh-root" className={inputClass} value={rootDir} onChange={(e) => setRootDir(e.target.value)} placeholder="/ or e.g. apps/shop" />
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button type="submit" variant="primary" disabled={busy}>
+                {busy ? "Checking…" : "Save and check"}
+              </Button>
               <Button disabled={busy} onClick={() => void run(() => api(`${base}/github/check`, { method: "POST" }))}>
                 Check again
               </Button>
-              <Button variant="danger" disabled={busy} onClick={disconnect}>
-                Disconnect
-              </Button>
-            </>
-          )}
-        </div>
+            </div>
+          </form>
+        )}
+
+        {github && (
+          <div>
+            <Button variant="danger" disabled={busy} onClick={disconnect}>
+              Disconnect
+            </Button>
+          </div>
+        )}
         <ErrorBox error={error} />
 
-        {github?.check && (
+        {connectedViaApp && github.check && (
           <div className={`rounded-md border px-3 py-2 ${github.check.ok ? "border-emerald-200 bg-emerald-50" : "border-amber-200 bg-amber-50"}`}>
             <p className="mb-1 text-sm font-medium text-slate-900">
               {github.check.ok ? "Ready for the fix agent" : "Not ready yet: fix the items marked ✗"}
@@ -151,8 +179,8 @@ function GitHubCard({ github, codeIndex, base, onSaved }: { github: GitHubConnec
             </ul>
           </div>
         )}
-      </form>
-      {github && <KnowledgeSection index={codeIndex} base={base} onChanged={onSaved} />}
+      </div>
+      {connectedViaApp && <KnowledgeSection index={codeIndex} base={base} onChanged={onSaved} />}
     </Card>
   );
 }

@@ -10,7 +10,8 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { API_BASE } from "./lib/api-url.js";
 import { connectDB, disconnectDB } from "../src/db.js";
-import { AlertModel, EventModel, IssueModel, LogEntryModel, ProjectModel, UserModel } from "../src/models/index.js";
+import { AlertModel, EventModel, IssueModel, LogEntryModel, ProjectModel } from "../src/models/index.js";
+import { createVerifiedUser, deleteTestUsers } from "./lib/accounts.js";
 import { SessionClient } from "./lib/client.js";
 import { processLogs } from "../src/processing/process-logs.js";
 import { LogsPayloadSchema } from "../src/ingest/schemas.js";
@@ -50,12 +51,12 @@ async function main() {
   // A logged-in dashboard user who owns the test project
   const owner = new SessionClient();
   const email = `correlation-test-${Date.now()}@example.com`;
-  const signup = await owner.post("/api/auth/signup", { email, name: "Test", password: "correct-horse-battery" });
-  if (signup.status !== 201) throw new Error(`Signup failed (${signup.status}): ${JSON.stringify(signup.body)}`);
+  const ownerId = await createVerifiedUser(email, "Test", "correct-horse-battery");
+  await owner.login(email, "correct-horse-battery");
 
   const project = await ProjectModel.create({
     name: `correlation-test-${Date.now()}`,
-    ownerId: signup.body.user.id,
+    ownerId,
     apiKey: `tw_test_${randomBytes(16).toString("hex")}`,
   });
   const projectId = project._id;
@@ -176,7 +177,7 @@ async function main() {
       IssueModel.deleteMany({ projectId }),
       ProjectModel.deleteOne({ _id: projectId }),
       AlertModel.deleteMany({ projectId }),
-      UserModel.deleteOne({ email }),
+      deleteTestUsers([email]),
     ]);
     await disconnectDB();
   }

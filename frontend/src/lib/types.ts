@@ -7,7 +7,16 @@ export type LogLevel = "debug" | "info" | "warn" | "error";
 export interface User {
   id: string;
   email: string;
-  name: string;
+  name: string | null;
+}
+
+/** POST /api/auth/register: the sign-up waits for the emailed code */
+export interface PendingSignup {
+  /** Identifies this sign-up in /verify and /resend-verification (kept in sessionStorage) */
+  registrationToken: string;
+  email: string;
+  codeExpiresInSeconds: number;
+  resendAvailableInSeconds: number;
 }
 
 export interface ProjectSummary {
@@ -23,13 +32,13 @@ export interface GitHubCheckItem {
   detail: string;
 }
 
-/** The project's GitHub repo, for the AI fix agent. The token itself never reaches the browser. */
+/** The project's GitHub repo, for the AI fix agent (connected with the Tracewise GitHub App) */
 export interface GitHubConnection {
   repo: string;
   branch: string;
   rootDir: string;
-  /** Last 4 characters of the stored token */
-  tokenHint: string | null;
+  /** false = connected with a pasted token before "Connect with GitHub" existed: connect again */
+  viaApp: boolean;
   check: { ok: boolean; items: GitHubCheckItem[]; checkedAt: string | null } | null;
 }
 

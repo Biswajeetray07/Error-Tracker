@@ -1,7 +1,5 @@
-import { randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { isValidBranch, looksLikeGitHubToken, normalizeRootDir, parseRepo } from "./connection.js";
-import { decryptSecret, encryptSecret } from "./secrets.js";
+import { isValidBranch, normalizeRootDir, parseRepo } from "./connection.js";
 
 describe("parseRepo", () => {
   it("accepts owner/name and GitHub URLs", () => {
@@ -49,43 +47,5 @@ describe("isValidBranch", () => {
     expect(isValidBranch("/main")).toBe(false);
     expect(isValidBranch("main.lock")).toBe(false);
     expect(isValidBranch("has space")).toBe(false);
-  });
-});
-
-describe("looksLikeGitHubToken", () => {
-  it("accepts fine-grained and classic tokens", () => {
-    expect(looksLikeGitHubToken(`github_pat_${"a1".repeat(20)}`)).toBe(true);
-    expect(looksLikeGitHubToken(`ghp_${"B2".repeat(18)}`)).toBe(true);
-  });
-
-  it("rejects other keys", () => {
-    expect(looksLikeGitHubToken("gsk_abcdefghijklmnopqrstuvwxyz")).toBe(false);
-    expect(looksLikeGitHubToken("github_pat_short")).toBe(false);
-  });
-});
-
-describe("secret encryption", () => {
-  const key = randomBytes(32).toString("hex");
-  const token = `github_pat_${"x".repeat(60)}`;
-
-  it("decrypts what it encrypted, and never stores the plain text", () => {
-    const stored = encryptSecret(token, key);
-    expect(stored).not.toContain(token);
-    expect(decryptSecret(stored, key)).toBe(token);
-  });
-
-  it("uses a new random IV each time", () => {
-    expect(encryptSecret(token, key)).not.toBe(encryptSecret(token, key));
-  });
-
-  it("fails with a different key", () => {
-    const stored = encryptSecret(token, key);
-    expect(() => decryptSecret(stored, randomBytes(32).toString("hex"))).toThrow();
-  });
-
-  it("fails if the stored text was changed", () => {
-    const [v, iv, tag, data] = encryptSecret(token, key).split(".");
-    const flipped = `${data![0] === "A" ? "B" : "A"}${data!.slice(1)}`;
-    expect(() => decryptSecret([v, iv, tag, flipped].join("."), key)).toThrow();
   });
 });

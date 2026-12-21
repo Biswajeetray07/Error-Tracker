@@ -1,50 +1,61 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { api, setUnauthorizedHandler } from "../lib/api";
-import type { User } from "../lib/types";
+import { api, refreshAccessToken, setAccessToken, setUnauthorizedHandler } from "../lib/api";
+import type { PendingSignup, User } from "../lib/types";
 import { AuthContext, type AuthValue } from "./context";
 
 /**
- * Who is logged in. The session itself is an httpOnly cookie set by the
- * backend: JavaScript cannot read it, so we ask GET /api/auth/me once on load.
+ * Who is signed in. On load, the httpOnly refresh cookie (if any) is traded for an access token,
+ * then GET /api/auth/me says who it is. The access token lives only in memory (lib/api.ts).
  */
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [checking, setChecking] = useState(true);
 
   useEffect(() => {
-    // Session expired while using the app: back to the login page
-    setUnauthorizedHandler(() => setUser(null));
-    api<{ user: User }>("/api/auth/me").then(
-      (res) => {
-        setUser(res.user);
-        setChecking(false);
-      },
-      () => {
+    // Signed out meanwhile (expired, revoked, or password changed on another device)
+    setUnauthorizedHandler(() => {
+      setAccessToken(null);
+      setUser(null);
+    });
+    void (async () => {
+      try {
+        if (await refreshAccessToken()) setUser((await api<{ user: User }>("/api/auth/me")).user);
+      } catch {
         setUser(null);
+      } finally {
         setChecking(false);
-      },
-    );
+      }
+    })();
   }, []);
 
-  const value = useMemo<AuthValue>(
-    () => ({
+  const value = useMemo<AuthValue>(() => {
+    const signedIn = (res: { accessToken: string; user: User }) => {
+      setAccessToken(res.accessToken);
+      setUser(res.user);
+    };
+    return {
       user,
       checking,
       async login(email, password) {
-        const res = await api<{ user: User }>("/api/auth/login", { body: { email, password } });
-        setUser(res.user);
+        signedIn(await api<{ accessToken: string; user: User }>("/api/auth/login", { body: { email, password } }));
       },
-      async signup(name, email, password) {
-        const res = await api<{ user: User }>("/api/auth/signup", { body: { name, email, password } });
-        setUser(res.user);
+      register(name, email, password) {
+        return api<PendingSignup>("/api/auth/register", { body: { name: name.trim() || undefined, email, password } });
+      },
+      async verify(registrationToken, otp) {
+        signedIn(await api<{ accessToken: string; user: User }>("/api/auth/verify", { body: { registrationToken, otp } }));
       },
       async logout() {
         await api("/api/auth/logout", { method: "POST" }).catch(() => {});
+        setAccessToken(null);
         setUser(null);
       },
-    }),
-    [user, checking],
-  );
+      signedOut() {
+        setAccessToken(null);
+        setUser(null);
+      },
+    };
+  }, [user, checking]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

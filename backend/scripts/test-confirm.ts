@@ -22,7 +22,7 @@ import { sleep } from "../src/ai/retry.js";
 import { config } from "../src/config.js";
 import { connectDB, disconnectDB } from "../src/db.js";
 import { github, repoPath } from "../src/github/client.js";
-import { decryptSecret } from "../src/github/secrets.js";
+import { repoToken } from "../src/github/repo-token.js";
 import { AlertModel, EventModel, FixModel, IssueModel, LogEntryModel, ProjectModel, ReleaseModel } from "../src/models/index.js";
 import { Checks } from "./lib/client.js";
 
@@ -63,14 +63,13 @@ async function checkout(): Promise<{ status: number; body: string }> {
 }
 
 async function main() {
-  if (!config.SECRETS_KEY) throw new Error("Set SECRETS_KEY in backend/.env first.");
   await connectDB();
   const checks = new Checks();
 
-  const project = await ProjectModel.findOne({ name, github: { $exists: true } }).select("+github.tokenEncrypted").lean();
+  const project = await ProjectModel.findOne({ name, github: { $exists: true } }).lean();
   if (!project?.github) throw new Error(`No project named "${name}" with a connected GitHub repo.`);
   const gh = project.github;
-  const token = decryptSecret(gh.tokenEncrypted, config.SECRETS_KEY);
+  const token = await repoToken(gh);
 
   const event = await EventModel.findOne({ projectId: project._id, message: BUG }).sort({ timestamp: -1 }).lean();
   if (!event) throw new Error("No SUMMER10 crash ('amountOff') stored yet: send it once (docs/demo-shop-bugs.md).");

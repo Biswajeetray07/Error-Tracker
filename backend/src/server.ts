@@ -1,12 +1,15 @@
 import { config } from "./config.js";
 import { createApp } from "./app.js";
 import { connectDB, disconnectDB } from "./db.js";
+import { verifyMailer } from "./auth/email.js";
 import { closeQueues } from "./queues.js";
 import { redis } from "./redis.js";
 
 async function main() {
   // Connect first: don't accept requests we can't store.
   await connectDB();
+  // Says in the terminal whether sign-up and password-reset codes can be emailed
+  void verifyMailer();
 
   const app = createApp();
   const server = app.listen(config.PORT, () => {

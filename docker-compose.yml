@@ -2,7 +2,7 @@
 #   docker compose up -d --build
 #   Dashboard: http://localhost:8080     API for the SDKs: http://localhost:4000
 #
-# Keys and secrets (JWT_SECRET, LLM/Voyage keys, SECRETS_KEY) come from
+# Keys and secrets (JWT_SECRET, LLM/Voyage keys, GITHUB_APP_*) come from
 # backend/.env, which is never committed. The database, Redis and dashboard
 # addresses from that file are replaced below with these containers.
 name: tracewise
@@ -20,6 +20,9 @@ x-backend: &backend
     MONGODB_URI: mongodb://mongo:27017/tracewise?directConnection=true
     REDIS_URL: redis://redis:6379
     DASHBOARD_URL: http://localhost:8080
+    # nginx (the dashboard container) is in front of the API: client addresses come from
+    # X-Forwarded-For, so the login rate limits count per real address
+    TRUST_PROXY: "1"
     # Per-project ingestion limit (429 above it). The burst test can raise it from the shell:
     #   $env:RATE_LIMIT_PER_SECOND=100000; docker compose up -d
     RATE_LIMIT_PER_SECOND: ${RATE_LIMIT_PER_SECOND:-500}

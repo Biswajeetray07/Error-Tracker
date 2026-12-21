@@ -12,7 +12,7 @@ import { PermanentAiError } from "../ai/errors.js";
 import { chat, type ChatMessage } from "../ai/llm.js";
 import { withRetry } from "../ai/retry.js";
 import { aiConfig, config } from "../config.js";
-import { decryptSecret } from "../github/secrets.js";
+import { repoToken } from "../github/repo-token.js";
 import { CodeFileModel, EventModel, FixModel, IssueModel, ProjectModel } from "../models/index.js";
 import { isTestFile } from "./code-map.js";
 import { diffLines } from "./diff.js";
@@ -77,17 +77,11 @@ export async function prepareFix(fixId: string, log: (line: string) => void = ()
     // 1. Fresh knowledge of the code (only changed files are read again)
     await progress("Updating the agent's knowledge of the code");
     await buildKnowledge(fix.projectId.toString());
-    const project = await ProjectModel.findById(fix.projectId).select("+github.tokenEncrypted").lean();
+    const project = await ProjectModel.findById(fix.projectId).lean();
     const gh = project?.github;
     const commit = project?.codeIndex?.commit;
     if (!gh || !commit) return await failWith(["No GitHub repository connected (Settings)"]);
-    if (!config.SECRETS_KEY) throw new PermanentAiError("SECRETS_KEY is not set in backend/.env");
-    let token: string;
-    try {
-      token = decryptSecret(gh.tokenEncrypted, config.SECRETS_KEY);
-    } catch {
-      throw new PermanentAiError("The stored GitHub token can't be read (SECRETS_KEY changed?): paste it again in Settings");
-    }
+    const token = await repoToken(gh);
     const rules = project.codeIndex?.rules ?? null;
     const map = await loadCodeMap(fix.projectId);
 

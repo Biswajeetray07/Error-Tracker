@@ -16,7 +16,7 @@ import { PermanentAiError } from "../ai/errors.js";
 import { chat } from "../ai/llm.js";
 import { sleep, withRetry } from "../ai/retry.js";
 import { aiConfig, config } from "../config.js";
-import { decryptSecret } from "../github/secrets.js";
+import { repoToken } from "../github/repo-token.js";
 import { CodeChunkModel, CodeFileModel, ProjectModel, type CodeFileDoc } from "../models/index.js";
 import { batchByTokens, makeChunks, type ChunkDraft } from "./chunks.js";
 import { CodeMap, PARSE_VERSION, parseSource, type ParsedFile } from "./code-map.js";
@@ -87,17 +87,11 @@ async function summarizeFile(path: string, text: string): Promise<string> {
 const EMPTY_PARSE: ParsedFile = { symbols: [], imports: [], exports: [], reexports: [], refs: [] };
 
 export async function buildKnowledge(projectId: string, log: (line: string) => void = () => {}): Promise<BuildResult> {
-  const project = await ProjectModel.findById(projectId).select("+github.tokenEncrypted").lean();
+  const project = await ProjectModel.findById(projectId).lean();
   if (!project) throw new PermanentAiError("Project not found");
   const gh = project.github;
   if (!gh) throw new PermanentAiError("No GitHub repository connected");
-  if (!config.SECRETS_KEY) throw new PermanentAiError("SECRETS_KEY is not set in backend/.env");
-  let token: string;
-  try {
-    token = decryptSecret(gh.tokenEncrypted, config.SECRETS_KEY);
-  } catch {
-    throw new PermanentAiError("The stored GitHub token can't be read (SECRETS_KEY changed?): paste it again in Settings");
-  }
+  const token = await repoToken(gh);
 
   const pid = project._id;
   const rootDir = gh.rootDir ?? "";

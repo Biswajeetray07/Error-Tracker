@@ -39,11 +39,6 @@ export function isValidBranch(name: string): boolean {
   );
 }
 
-/** Fine-grained ("github_pat_") or classic ("ghp_") personal access token */
-export function looksLikeGitHubToken(token: string): boolean {
-  return /^(github_pat_|ghp_)[A-Za-z0-9_]{20,}$/.test(token);
-}
-
 // --- The connection check ---------------------------------------------------------
 
 export interface CheckItem {
@@ -58,7 +53,7 @@ export interface ConnectionCheck {
   checkedAt: Date;
 }
 
-/** A permission the fix agent needs, as GitHub names it in the token settings */
+/** A permission the fix agent needs, as GitHub names it in the Tracewise app's settings */
 const PERMISSION_NAMES: Record<string, string> = {
   contents: "Contents: Read and write",
   pull_requests: "Pull requests: Read and write",
@@ -68,7 +63,7 @@ const PERMISSION_NAMES: Record<string, string> = {
 function missingPermission(res: GitHubResponse, fallback: string): string {
   // e.g. "pull_requests=write" -> "Pull requests: Read and write"
   const wanted = res.acceptedPermissions?.split(/[=,; ]/)[0];
-  return `Token lacks '${(wanted && PERMISSION_NAMES[wanted]) ?? fallback}'`;
+  return `The Tracewise GitHub App lacks '${(wanted && PERMISSION_NAMES[wanted]) ?? fallback}' (its settings on GitHub -> Permissions)`;
 }
 
 function unexpected(res: GitHubResponse): string {
@@ -94,9 +89,9 @@ export async function checkConnection(token: string, repo: string, branch: strin
   if (repoRes.status !== 200) {
     const detail =
       repoRes.status === 401
-        ? "Token is invalid or expired"
+        ? "GitHub rejected the access: click Connect with GitHub again"
         : repoRes.status === 404
-          ? "Repository not found, or the token has no access to it (a fine-grained token must list this repository)"
+          ? "Repository not found, or the Tracewise app is not installed on it (add it on GitHub, then Connect with GitHub)"
           : unexpected(repoRes);
     items.push({ name: "Repository readable", ok: false, detail });
     return done();

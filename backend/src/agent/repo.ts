@@ -72,7 +72,7 @@ export function githubFail(what: string, res: GitHubResponse): never {
   const message = githubMessage(res.data);
   const detail = `${what}: GitHub answered ${res.status}${message ? ` (${message})` : ""}`;
   // 401/403/404: token or settings wrong, retrying won't help. 429/5xx: try again later.
-  if (res.status === 401) throw new PermanentAiError(`${what}: the GitHub token is invalid or expired. Paste a new one in Settings.`);
+  if (res.status === 401) throw new PermanentAiError(`${what}: GitHub rejected the access. Click Connect with GitHub in Settings.`);
   if (res.status === 403 && res.acceptedPermissions === null && /rate limit/i.test(message)) throw new Error(detail);
   if (res.status === 403 || res.status === 404) throw new PermanentAiError(detail);
   throw new Error(detail);

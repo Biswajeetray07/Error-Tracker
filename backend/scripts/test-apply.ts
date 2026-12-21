@@ -22,7 +22,7 @@ import { sleep } from "../src/ai/retry.js";
 import { aiConfig, config } from "../src/config.js";
 import { connectDB, disconnectDB } from "../src/db.js";
 import { github, repoPath } from "../src/github/client.js";
-import { decryptSecret } from "../src/github/secrets.js";
+import { repoToken } from "../src/github/repo-token.js";
 import { EventModel, FixModel, IssueModel, ProjectModel } from "../src/models/index.js";
 import { Checks } from "./lib/client.js";
 
@@ -45,12 +45,11 @@ const log = (line: string) => console.log(`  ${line}`);
 
 async function main() {
   if (!aiConfig.summaries || !aiConfig.embeddings) throw new Error("Set LLM_API_KEY, LLM_MODEL and VOYAGE_API_KEY in backend/.env first.");
-  if (!config.SECRETS_KEY) throw new Error("Set SECRETS_KEY in backend/.env first.");
   await connectDB();
-  const project = await ProjectModel.findOne({ name, github: { $exists: true } }).select("+github.tokenEncrypted").lean();
+  const project = await ProjectModel.findOne({ name, github: { $exists: true } }).lean();
   if (!project?.github) throw new Error(`No project named "${name}" with a connected GitHub repo.`);
   const gh = project.github;
-  const token = decryptSecret(gh.tokenEncrypted, config.SECRETS_KEY);
+  const token = await repoToken(gh);
   const toRepo = (p: string) => (gh.rootDir ? `${gh.rootDir}/${p}` : p);
 
   const event = await EventModel.findOne({ projectId: project._id, message: /reading 'percent'/ }).sort({ timestamp: -1 }).lean();

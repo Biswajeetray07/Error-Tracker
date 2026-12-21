@@ -1,17 +1,8 @@
 import type { NextFunction, Request, Response } from "express";
-import { sessionUserId } from "../auth/session.js";
 import { ProjectModel } from "../models/index.js";
 
-/** 401 unless the request has a valid login session. Sets req.userId. */
-export async function requireAuth(req: Request, res: Response, next: NextFunction) {
-  const userId = await sessionUserId(req);
-  if (!userId) {
-    res.status(401).json({ error: "Not logged in" });
-    return;
-  }
-  req.userId = userId;
-  next();
-}
+/** 401 unless the request carries a valid access token. Sets req.user and req.userId. */
+export { authenticate as requireAuth } from "./authenticate.js";
 
 /**
  * For routes under /projects/:projectId. Lets the request through only if the

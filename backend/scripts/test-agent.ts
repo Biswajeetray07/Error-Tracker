@@ -31,7 +31,7 @@ import { branchHead, readBlob, repoTree } from "../src/agent/repo.js";
 import { sleep } from "../src/ai/retry.js";
 import { aiConfig, config } from "../src/config.js";
 import { connectDB, disconnectDB } from "../src/db.js";
-import { decryptSecret } from "../src/github/secrets.js";
+import { repoToken } from "../src/github/repo-token.js";
 import { EventModel, FixModel, IssueModel, ProjectModel } from "../src/models/index.js";
 import { Checks } from "./lib/client.js";
 import { PLANTED_BUGS, UNCHANGED, type HiddenCheck, type PlantedBug, type ShopRequest } from "./lib/hidden-tests.js";
@@ -134,14 +134,13 @@ async function stopShopCopy(child: ChildProcess) {
 
 async function main() {
   if (!aiConfig.summaries || !aiConfig.embeddings) throw new Error("Set LLM_API_KEY, LLM_MODEL and VOYAGE_API_KEY in backend/.env first.");
-  if (!config.SECRETS_KEY) throw new Error("Set SECRETS_KEY in backend/.env first.");
   if (!existsSync(path.join(SHOP_DIR, "node_modules", "tsx"))) throw new Error(`No demo shop with node_modules at ${SHOP_DIR} (set SHOP_DIR, or run npm install there).`);
   await connectDB();
 
-  const project = await ProjectModel.findOne({ name, github: { $exists: true } }).select("+github.tokenEncrypted").lean();
+  const project = await ProjectModel.findOne({ name, github: { $exists: true } }).lean();
   if (!project?.github) throw new Error(`No project named "${name}" with a connected GitHub repo.`);
   const gh = project.github;
-  const token = decryptSecret(gh.tokenEncrypted, config.SECRETS_KEY);
+  const token = await repoToken(gh);
   const bugs = PLANTED_BUGS.filter((b) => !only || only.has(b.id));
   const checks = new Checks();
   const outcomes: Outcome[] = [];

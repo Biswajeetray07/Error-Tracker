@@ -1,4 +1,4 @@
-// Acceptance test for the dashboard API + login (Phase 9 backend, C7, C13).
+// Acceptance test for the dashboard API + sign-in (Phase 9 backend, C7, C13; auth module).
 // Needs the API (npm run dev) and the worker (npm run worker) running.
 //
 //   npm run test:dashboard
@@ -7,14 +7,16 @@
 // bugs, then A uses every dashboard route. B must not see any of A's data.
 import { randomUUID } from "node:crypto";
 import { connectDB, disconnectDB } from "../src/db.js";
-import { AlertModel, EventModel, IssueModel, ProjectModel, UserModel } from "../src/models/index.js";
-import { Checks, SessionClient, sdkSend, waitUntil } from "./lib/client.js";
+import { AlertModel, EventModel, IssueModel, ProjectModel } from "../src/models/index.js";
+import { createVerifiedUser, deleteTestUsers, setResetCode, setSignupCode } from "./lib/accounts.js";
+import { BASE_URL, Checks, SessionClient, sdkSend, waitUntil } from "./lib/client.js";
 
 const run = Date.now();
 const emailA = `dash-a-${run}@example.com`;
 const emailB = `dash-b-${run}@example.com`;
 const emailLocked = `dash-locked-${run}@example.com`;
 const PASSWORD = "correct-horse-battery";
+const NEW_PASSWORD = "battery-staple-horse";
 
 function bugEvent(kind: "coupon" | "payment") {
   const coupon = kind === "coupon";
@@ -47,27 +49,44 @@ async function main() {
   let projectId = "";
 
   try {
-    // --- Login ----------------------------------------------------------------
+    // --- Sign-up with the emailed code, login (src/auth) ----------------------------
     t.check("No login -> 401", 401, (await anonymous.get("/api/dashboard/projects")).status);
     t.check(
-      "Signup with short password -> 400",
+      "Register with short password -> 400",
       400,
-      (await a.post("/api/auth/signup", { email: emailA, name: "A", password: "short" })).status,
+      (await a.post("/api/auth/register", { email: emailA, name: "Alice", password: "short" })).status,
     );
-    t.check("Signup A -> 201", 201, (await a.post("/api/auth/signup", { email: emailA, name: "A", password: PASSWORD })).status);
+    const registered = await a.post("/api/auth/register", { email: emailA, name: "Alice", password: PASSWORD });
+    t.check("Register A -> 201 (code emailed, no account yet)", 201, registered.status);
+    const registrationToken: string = registered.body.registrationToken;
+    t.check("No account before the code is entered", 401, (await anonymous.post("/api/auth/login", { email: emailA, password: PASSWORD })).status);
     t.check(
-      "Signup same email again -> 409",
-      409,
-      (await anonymous.post("/api/auth/signup", { email: emailA.toUpperCase(), name: "A", password: PASSWORD })).status,
+      "Verify with a wrong code -> 400",
+      400,
+      (await a.post("/api/auth/verify", { registrationToken, otp: "000000" })).status,
     );
-    t.check("Me after signup", emailA, (await a.get("/api/auth/me")).body?.user?.email);
+    await setSignupCode(registrationToken, "424242");
+    const verified = await a.post("/api/auth/verify", { registrationToken, otp: "424242" });
+    t.check("Verify with the right code -> 200 (signed in)", 200, verified.status);
+    t.check("Verify returns an access token", true, typeof verified.body?.accessToken === "string");
+    t.check("Verify sets the refresh cookie (httpOnly)", true, (verified.headers.get("set-cookie") ?? "").includes("HttpOnly"));
+    t.check(
+      "Register the same email again -> 409",
+      409,
+      (await anonymous.post("/api/auth/register", { email: emailA.toUpperCase(), name: "Alice", password: PASSWORD })).status,
+    );
+    t.check("Me after sign-up", emailA, (await a.get("/api/auth/me")).body?.user?.email);
 
     const wrong = await anonymous.post("/api/auth/login", { email: emailA, password: "not-my-password" });
     t.check("Login wrong password -> 401", 401, wrong.status);
     t.check("Login right password -> 200", 200, (await a.post("/api/auth/login", { email: emailA, password: PASSWORD })).status);
 
     const meResponse = await a.get("/api/auth/me");
-    t.check("Me never returns the password hash", false, JSON.stringify(meResponse.body).includes("scrypt"));
+    t.check("Me never returns the password hash", false, /passwordHash|\$2[aby]\$/.test(JSON.stringify(meResponse.body)));
+    t.check("Dashboard without the access token -> 401", 401, (await fetch(`${BASE_URL}/api/dashboard/projects`)).status);
+    const refreshed = await a.post("/api/auth/refresh");
+    t.check("Refresh -> 200 with a new access token", 200, refreshed.status);
+    t.check("The new access token works", 200, (await a.get("/api/dashboard/projects")).status);
 
     // --- Project + data from the SDK -----------------------------------------
     const created = await a.post("/api/dashboard/projects", { name: "Shop" });
@@ -116,7 +135,8 @@ async function main() {
     t.check("Event context -> 200", 200, (await a.get(`${base}/events/${eventId}/context`)).status);
 
     // --- Another user sees nothing --------------------------------------------
-    await b.post("/api/auth/signup", { email: emailB, name: "B", password: PASSWORD });
+    await createVerifiedUser(emailB, "Bob", PASSWORD);
+    await b.login(emailB, PASSWORD);
     t.check("B: A's project -> 404", 404, (await b.get(base)).status);
     t.check("B: A's issues -> 404", 404, (await b.get(`${base}/issues`)).status);
     t.check("B: A's issue detail -> 404", 404, (await b.get(`${base}/issues/${couponIssueId}`)).status);
@@ -163,9 +183,42 @@ async function main() {
     }
     t.check("11th failed login in a row -> 429", 429, last);
 
+    // --- Change password: every session and access token stops working -------------
+    const oldToken = a.accessToken;
+    const changed = await a.request("PATCH", "/api/auth/change-password", { currentPassword: PASSWORD, newPassword: NEW_PASSWORD });
+    t.check("Change password -> 200", 200, changed.status);
+    t.check("Old access token -> 401 after the change", 401, (await a.get("/api/dashboard/projects")).status);
+    t.check("Old refresh cookie -> 401 after the change", 401, (await a.post("/api/auth/refresh")).status);
+    t.check("Old password -> 401", 401, (await anonymous.post("/api/auth/login", { email: emailA, password: PASSWORD })).status);
+    await a.login(emailA, NEW_PASSWORD);
+    t.check("New password works", true, a.accessToken !== oldToken && a.accessToken !== "");
+
+    // --- Forgot password: code by email, new password ----------------------------------
+    const forgot = await anonymous.post("/api/auth/forgot-password", { email: emailA });
+    t.check("Forgot password -> 200", 200, forgot.status);
+    t.check(
+      "Unknown email gets the same answer (no account probing)",
+      forgot.body?.message,
+      (await anonymous.post("/api/auth/forgot-password", { email: `nobody-${run}@example.com` })).body?.message,
+    );
+    t.check(
+      "Reset with a wrong code -> 400",
+      400,
+      (await anonymous.post("/api/auth/reset-password", { email: emailA, otp: "000000", newPassword: PASSWORD })).status,
+    );
+    await setResetCode(emailA, "135790");
+    t.check(
+      "Reset with the right code -> 200",
+      200,
+      (await anonymous.post("/api/auth/reset-password", { email: emailA, otp: "135790", newPassword: PASSWORD })).status,
+    );
+    t.check("Signed out everywhere after the reset", 401, (await a.get("/api/dashboard/projects")).status);
+    await a.login(emailA, PASSWORD);
+
     // --- Logout ----------------------------------------------------------------------
     await a.post("/api/auth/logout");
     t.check("After logout -> 401", 401, (await a.get("/api/dashboard/projects")).status);
+    t.check("After logout the refresh cookie is revoked", 401, (await a.post("/api/auth/refresh")).status);
   } finally {
     await new Promise((r) => setTimeout(r, 1500)); // let the last event land before cleanup
     if (projectId) {
@@ -176,7 +229,7 @@ async function main() {
         ProjectModel.deleteOne({ _id: projectId }),
       ]);
     }
-    await UserModel.deleteMany({ email: { $in: [emailA, emailB] } });
+    await deleteTestUsers([emailA, emailB, emailLocked]);
     await disconnectDB();
   }
 

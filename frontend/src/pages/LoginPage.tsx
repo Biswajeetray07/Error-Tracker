@@ -1,18 +1,18 @@
 import { useState, type FormEvent } from "react";
 import { Link, Navigate, useLocation, useNavigate } from "react-router";
 import { useAuth } from "../auth/context";
-import { Logo } from "../components/Layout";
 import { Button, ErrorBox } from "../components/ui";
 import { toApiError, type ApiError } from "../lib/api";
 import { inputClass, labelClass } from "../lib/styles";
+import { AuthShell } from "./AuthShell";
 
-export function LoginPage({ mode }: { mode: "login" | "signup" }) {
-  const { user, checking, login, signup } = useAuth();
+export function LoginPage() {
+  const { user, checking, login } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const from = (location.state as { from?: string } | null)?.from ?? "/";
+  const state = location.state as { from?: string; message?: string } | null;
+  const from = state?.from ?? "/";
 
-  const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<ApiError | null>(null);
@@ -25,8 +25,7 @@ export function LoginPage({ mode }: { mode: "login" | "signup" }) {
     setBusy(true);
     setError(null);
     try {
-      if (mode === "signup") await signup(name, email, password);
-      else await login(email, password);
+      await login(email, password);
       navigate(from, { replace: true });
     } catch (err) {
       setError(toApiError(err));
@@ -35,65 +34,58 @@ export function LoginPage({ mode }: { mode: "login" | "signup" }) {
     }
   }
 
-  const isSignup = mode === "signup";
   return (
-    <div className="flex min-h-screen items-center justify-center px-4">
-      <div className="w-full max-w-sm">
-        <div className="mb-6 flex justify-center">
-          <Logo />
+    <AuthShell
+      title="Log in"
+      footer={
+        <>
+          No account yet?{" "}
+          <Link className="font-medium text-indigo-600 hover:underline" to="/signup" state={location.state}>
+            Sign up
+          </Link>
+        </>
+      }
+    >
+      {state?.message && <p className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{state.message}</p>}
+      <form onSubmit={submit} className="space-y-4">
+        <div>
+          <label className={labelClass} htmlFor="email">
+            Email
+          </label>
+          <input id="email" type="email" className={inputClass} value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" />
         </div>
-        <form onSubmit={submit} className="space-y-4 rounded-lg border border-slate-200 bg-white p-6 shadow-sm">
-          <h1 className="text-lg font-semibold text-slate-900">{isSignup ? "Create your account" : "Log in"}</h1>
-          {isSignup && (
-            <div>
-              <label className={labelClass} htmlFor="name">
-                Name
-              </label>
-              <input id="name" className={inputClass} value={name} onChange={(e) => setName(e.target.value)} required autoComplete="name" />
-            </div>
-          )}
-          <div>
-            <label className={labelClass} htmlFor="email">
-              Email
-            </label>
-            <input
-              id="email"
-              type="email"
-              className={inputClass}
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              required
-              autoComplete="email"
-            />
-          </div>
-          <div>
+        <div>
+          <div className="flex items-baseline justify-between">
             <label className={labelClass} htmlFor="password">
               Password
             </label>
-            <input
-              id="password"
-              type="password"
-              className={inputClass}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-              minLength={isSignup ? 8 : undefined}
-              autoComplete={isSignup ? "new-password" : "current-password"}
-            />
-            {isSignup && <p className="mt-1 text-xs text-slate-500">At least 8 characters.</p>}
+            <Link className="text-xs text-indigo-600 hover:underline" to="/forgot-password">
+              Forgot password?
+            </Link>
           </div>
-          <ErrorBox error={error} />
-          <Button type="submit" variant="primary" className="w-full" disabled={busy}>
-            {busy ? "Please wait…" : isSignup ? "Create account" : "Log in"}
-          </Button>
-        </form>
-        <p className="mt-4 text-center text-sm text-slate-600">
-          {isSignup ? "Already have an account? " : "No account yet? "}
-          <Link className="font-medium text-indigo-600 hover:underline" to={isSignup ? "/login" : "/signup"} state={location.state}>
-            {isSignup ? "Log in" : "Sign up"}
-          </Link>
-        </p>
-      </div>
-    </div>
+          <input
+            id="password"
+            type="password"
+            className={inputClass}
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            required
+            autoComplete="current-password"
+          />
+        </div>
+        <ErrorBox error={error} />
+        {error?.status === 403 && (
+          <p className="text-sm text-slate-600">
+            <Link className="font-medium text-indigo-600 hover:underline" to="/signup">
+              Sign up again with this email
+            </Link>{" "}
+            : your account and projects are kept.
+          </p>
+        )}
+        <Button type="submit" variant="primary" className="w-full" disabled={busy}>
+          {busy ? "Please wait…" : "Log in"}
+        </Button>
+      </form>
+    </AuthShell>
   );
 }

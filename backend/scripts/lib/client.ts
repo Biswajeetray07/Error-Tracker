@@ -1,4 +1,5 @@
-// Tiny HTTP client for test scripts: remembers the login cookie like a browser.
+// Tiny HTTP client for test scripts: signs in like the dashboard (access token in memory,
+// refresh token in the httpOnly cookie).
 import { API_BASE } from "./api-url.js";
 
 export const BASE_URL = API_BASE;
@@ -6,14 +7,17 @@ export const BASE_URL = API_BASE;
 export type ApiResponse = { status: number; body: any; headers: Headers }; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 export class SessionClient {
-  private cookie = "";
+  private refreshCookie = "";
+  accessToken = "";
 
   async request(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<ApiResponse> {
     const res = await fetch(`${BASE_URL}${path}`, {
       method,
       headers: {
         ...(body !== undefined ? { "content-type": "application/json" } : {}),
-        ...(this.cookie ? { cookie: this.cookie } : {}),
+        ...(this.accessToken ? { authorization: `Bearer ${this.accessToken}` } : {}),
+        // The browser sends the refresh cookie only to /api/auth
+        ...(this.refreshCookie && path.startsWith("/api/auth/") ? { cookie: this.refreshCookie } : {}),
         ...headers,
       },
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
@@ -21,7 +25,7 @@ export class SessionClient {
 
     for (const setCookie of res.headers.getSetCookie()) {
       const pair = setCookie.split(";")[0] ?? "";
-      if (pair.startsWith("tw_session=")) this.cookie = pair === "tw_session=" ? "" : pair;
+      if (pair.startsWith("refreshToken=")) this.refreshCookie = pair === "refreshToken=" ? "" : pair;
     }
 
     const text = await res.text();
@@ -31,7 +35,18 @@ export class SessionClient {
     } catch {
       parsed = text;
     }
+    // Signed in (login, verify, refresh): use the new access token from now on
+    const token = (parsed as { accessToken?: unknown } | null)?.accessToken;
+    if (res.ok && typeof token === "string") this.accessToken = token;
+    if (res.ok && path === "/api/auth/logout") this.accessToken = "";
     return { status: res.status, body: parsed, headers: res.headers };
+  }
+
+  /** Signs in; throws when the API refuses */
+  async login(email: string, password: string): Promise<ApiResponse> {
+    const res = await this.post("/api/auth/login", { email, password });
+    if (res.status !== 200) throw new Error(`Login failed (${res.status}): ${JSON.stringify(res.body)}`);
+    return res;
   }
 
   get = (path: string) => this.request("GET", path);

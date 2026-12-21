@@ -7,3 +7,4 @@ export * from "./user.js";
 export * from "./code.js";
 export * from "./fix.js";
 export * from "./release.js";
+export * from "./auth.js";

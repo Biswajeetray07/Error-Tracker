@@ -39,9 +39,9 @@ export function Layout() {
             <Logo />
           </Link>
           <div className="flex items-center gap-3 text-sm">
-            <span className="text-slate-600" title={user?.email}>
-              {user?.name}
-            </span>
+            <Link to="/account" className="text-slate-600 hover:text-slate-900 hover:underline" title="Account and password">
+              {user?.name || user?.email}
+            </Link>
             <Button variant="ghost" onClick={() => void logout()}>
               Log out
             </Button>

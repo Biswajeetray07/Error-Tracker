@@ -6,8 +6,10 @@ declare global {
     interface Request {
       /** The project in scope: set by apiKeyAuth (SDK) or requireProjectOwner (dashboard). */
       projectId?: string;
-      /** The logged-in dashboard user: set by requireAuth. */
+      /** The signed-in dashboard user's id: set by authenticate (requireAuth). */
       userId?: string;
+      /** The signed-in dashboard user: set by authenticate. */
+      user?: { id: string; email: string; name: string | null; isEmailVerified: boolean; createdAt: Date };
     }
   }
 }

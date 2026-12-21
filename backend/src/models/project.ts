@@ -24,10 +24,9 @@ const projectSchema = new Schema(
           branch: { type: String, required: true },
           /** Folder of the app in the repo ("" = repo root); stack-trace paths are relative to it */
           rootDir: { type: String, default: "" },
-          /** Fine-grained token, encrypted with SECRETS_KEY. Never returned by default, never sent to the browser. */
-          tokenEncrypted: { type: String, required: true, select: false },
-          /** Last 4 characters, so the dashboard can show which token is stored */
-          tokenHint: String,
+          /** The Tracewise GitHub App's installation ("Connect with GitHub"). No token is stored: 1-hour tokens are made on demand.
+           *  Missing on projects connected before (with a pasted token, no longer supported): they connect again. */
+          installationId: Number,
           /** Result of the last connection check */
           check: {
             ok: Boolean,

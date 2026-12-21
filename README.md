@@ -68,7 +68,7 @@ docker compose up -d --build
 docker compose exec api npm run seed     # creates a "Demo App" project and prints its API key
 ```
 
-- Dashboard: **http://localhost:8080** (sign up, then `docker compose exec api npm run claim:demo -- <your email>` to see the demo project)
+- Dashboard: **http://localhost:8080** (sign up: a 6-digit code is emailed, so set `MAIL_USER` and `MAIL_PASS` in `backend/.env` first, see `.env.example`; then `docker compose exec api npm run claim:demo -- <your email>` to see the demo project)
 - API for the SDKs: **http://localhost:4000**
 
 The stack runs five containers: `api`, `worker`, `dashboard` (nginx), `mongo` (MongoDB Atlas Local, with Vector Search) and `redis`. With the AI keys set, run `docker compose exec api npm run ai:index` once to create the vector index.
@@ -120,7 +120,7 @@ Any OpenAI-compatible chat API works, set in `backend/.env`:
 |---|---|
 | `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` | Root-cause summaries and the fix agent (default: Groq's free tier) |
 | `VOYAGE_API_KEY` | Embeddings for similar-issue search and code search |
-| `SECRETS_KEY` | Encrypts stored GitHub tokens (needed for the fix agent) |
+| `GITHUB_APP_*` (4 values) | "Connect with GitHub" for the fix agent: see [docs/github-app.md](docs/github-app.md) |
 
 ## Running without Docker
 

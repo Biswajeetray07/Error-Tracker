@@ -1,9 +1,13 @@
 import { Route, Routes } from "react-router";
 import { Layout, RequireAuth } from "./components/Layout";
 import { ProjectLayout } from "./components/ProjectLayout";
+import { GitHubCallbackPage } from "./pages/GitHubCallbackPage";
 import { IssueDetailPage } from "./pages/IssueDetailPage";
 import { IssuesPage } from "./pages/IssuesPage";
+import { AccountPage } from "./pages/AccountPage";
+import { ForgotPasswordPage } from "./pages/ForgotPasswordPage";
 import { LoginPage } from "./pages/LoginPage";
+import { SignupPage } from "./pages/SignupPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 import { ProjectsPage } from "./pages/ProjectsPage";
 import { SettingsPage } from "./pages/SettingsPage";
@@ -13,8 +17,9 @@ import { SettingsPage } from "./pages/SettingsPage";
 export default function App() {
   return (
     <Routes>
-      <Route path="/login" element={<LoginPage mode="login" />} />
-      <Route path="/signup" element={<LoginPage mode="signup" />} />
+      <Route path="/login" element={<LoginPage />} />
+      <Route path="/signup" element={<SignupPage />} />
+      <Route path="/forgot-password" element={<ForgotPasswordPage />} />
       <Route
         element={
           <RequireAuth>
@@ -28,6 +33,9 @@ export default function App() {
           <Route path="issues/:issueId" element={<IssueDetailPage />} />
           <Route path="settings" element={<SettingsPage />} />
         </Route>
+        {/* "Connect with GitHub" comes back here (via the API's /api/github/callback) */}
+        <Route path="account" element={<AccountPage />} />
+        <Route path="github/callback" element={<GitHubCallbackPage />} />
         <Route path="*" element={<NotFoundPage />} />
       </Route>
     </Routes>
