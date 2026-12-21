@@ -39,6 +39,8 @@ const EnvSchema = z.object({
   AI_LOG_PROMPTS: z.enum(["true", "false"]).optional(),
 
   // --- AI fix agent (Phase 12) ---
+  /** Voyage model for code search: exact id from Voyage's model list (docs.voyageai.com) */
+  CODE_EMBEDDING_MODEL: z.string().default("voyage-code-4"),
   /** Encrypts stored secrets (GitHub tokens): 64 hex characters (32 random bytes).
    *  Without it, connecting a GitHub repo is off. Changing it makes stored tokens unreadable. */
   SECRETS_KEY: optionalText.pipe(z.string().regex(/^[0-9a-f]{64}$/i, "must be 64 hex characters (see .env.example)").optional()),

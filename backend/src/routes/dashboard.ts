@@ -4,11 +4,13 @@ import { requireAuth, requireProjectOwner } from "../middleware/require-auth.js"
 import { forgetApiKey } from "../middleware/api-key-auth.js";
 import {
   AlertModel,
+  CodeFileModel,
   EventModel,
   ISSUE_STATUSES,
   IssueModel,
   ProjectModel,
   generateApiKey,
+  type CodeFileDoc,
 } from "../models/index.js";
 import { formatIssues } from "../ingest/schemas.js";
 import { getEventContext } from "../services/event-context.js";
@@ -17,8 +19,9 @@ import { markAiPending } from "../ai/analyze.js";
 import { aiConfig, config } from "../config.js";
 import { checkConnection, isValidBranch, looksLikeGitHubToken, normalizeRootDir, parseRepo } from "../github/connection.js";
 import { decryptSecret, encryptSecret } from "../github/secrets.js";
-import { aiJobId } from "../jobs.js";
-import { aiQueue } from "../queues.js";
+import { agentJobId, aiJobId } from "../jobs.js";
+import { agentQueue, aiQueue } from "../queues.js";
+import { forgetKnowledge, loadCodeMap, markKnowledgeQueued } from "../agent/knowledge.js";
 
 /**
  * Read/manage API for the dashboard. Every route needs a login session
@@ -48,12 +51,57 @@ interface GitHubSettingsDoc {
   check?: { ok?: boolean | null; items?: { name?: string | null; ok?: boolean | null; detail?: string | null }[]; checkedAt?: Date | null } | null;
 }
 
+interface CodeIndexDoc {
+  status?: string | null;
+  progress?: string | null;
+  commit?: string | null;
+  branch?: string | null;
+  requestedAt?: Date | null;
+  builtAt?: Date | null;
+  files?: number | null;
+  testFiles?: number | null;
+  symbols?: number | null;
+  summaries?: number | null;
+  chunks?: number | null;
+  skippedFiles?: number | null;
+  fetched?: number | null;
+  summarised?: number | null;
+  embedded?: number | null;
+  rules?: string | null;
+  warnings?: string[] | null;
+  error?: string | null;
+}
+
+/** The fix agent's knowledge of the repo (Phase 12b): state and counts for the Settings page */
+function codeIndexView(c: CodeIndexDoc | null | undefined) {
+  if (!c?.status) return null;
+  return {
+    status: c.status,
+    progress: c.progress ?? null,
+    commit: c.commit ?? null,
+    branch: c.branch ?? null,
+    requestedAt: c.requestedAt ?? null,
+    builtAt: c.builtAt ?? null,
+    files: c.files ?? 0,
+    testFiles: c.testFiles ?? 0,
+    symbols: c.symbols ?? 0,
+    summaries: c.summaries ?? 0,
+    chunks: c.chunks ?? 0,
+    skippedFiles: c.skippedFiles ?? 0,
+    lastBuild: { fetched: c.fetched ?? 0, summarised: c.summarised ?? 0, embedded: c.embedded ?? 0 },
+    rulesFound: Boolean(c.rules),
+    warnings: c.warnings ?? [],
+    error: c.error ?? null,
+  };
+}
+
 function projectView(p: {
   _id: { toString(): string };
   name: string;
   apiKey: string;
   alertWebhookUrl?: string | null;
   github?: GitHubSettingsDoc | null;
+  codeIndex?: CodeIndexDoc | null;
   createdAt?: Date;
 }) {
   return {
@@ -77,6 +125,7 @@ function projectView(p: {
             : null,
         }
       : null,
+    codeIndex: p.github ? codeIndexView(p.codeIndex) : null,
     createdAt: p.createdAt,
   };
 }
@@ -255,6 +304,10 @@ projectRouter.put("/github", async (req, res) => {
     return;
   }
 
+  // Another repo or folder: the agent's knowledge of the old code goes
+  const previous = (await ProjectModel.findById(req.projectId).lean())?.github;
+  if (previous && (previous.repo !== repo || (previous.rootDir ?? "") !== rootDir)) await forgetKnowledge(req.projectId!);
+
   const project = await ProjectModel.findByIdAndUpdate(
     req.projectId,
     {
@@ -264,7 +317,77 @@ projectRouter.put("/github", async (req, res) => {
     },
     { returnDocument: "after" },
   ).lean();
+
+  // Connected and ready: build (or refresh) the agent's knowledge of the code in the background.
+  // Unchanged files are cached, so saving again costs almost nothing.
+  if (check.ok) {
+    const queued = await queueKnowledgeBuild(req.projectId!);
+    if (queued) {
+      res.json({ project: projectView((await ProjectModel.findById(req.projectId).lean())!) });
+      return;
+    }
+  }
   res.json({ project: projectView(project!) });
+});
+
+/** Queue a knowledge build; false if Redis is down (the Settings page then offers "Build") */
+async function queueKnowledgeBuild(projectId: string): Promise<boolean> {
+  try {
+    await agentQueue.get().add("index", { projectId, task: "index" }, { jobId: agentJobId(projectId, "index") });
+  } catch (err) {
+    console.error(`Could not queue the code knowledge build: ${err instanceof Error ? err.message : err}`);
+    return false;
+  }
+  await markKnowledgeQueued(projectId);
+  return true;
+}
+
+// POST /projects/:projectId/github/knowledge -> rebuild the agent's knowledge of the repo
+projectRouter.post("/github/knowledge", async (req, res) => {
+  const project = await ProjectModel.findById(req.projectId).lean();
+  if (!project?.github) {
+    res.status(400).json({ error: "No GitHub repository connected" });
+    return;
+  }
+  const state = project.codeIndex;
+  const busySince = state?.status === "building" ? state.startedAt : state?.status === "queued" ? state.requestedAt : null;
+  // A build that started over 15 minutes ago is assumed dead (worker stopped): allow a new one
+  if (busySince && Date.now() - new Date(busySince).getTime() < 15 * 60_000) {
+    res.status(409).json({ error: "A build is already running" });
+    return;
+  }
+  if (!(await queueKnowledgeBuild(req.projectId!))) {
+    res.status(503).json({ error: "Can't reach Redis: is it running in WSL? Then try again." });
+    return;
+  }
+  res.status(202).json({ project: projectView((await ProjectModel.findById(req.projectId).lean())!) });
+});
+
+// GET /projects/:projectId/github/knowledge -> what the agent knows, file by file
+projectRouter.get("/github/knowledge", async (req, res) => {
+  const files = await CodeFileModel.find({ projectId: req.projectId }).sort({ path: 1 }).lean<CodeFileDoc[]>();
+  const map = await loadCodeMap(req.projectId!);
+  res.json({
+    files: files.map((f) => ({
+      path: f.path,
+      isTest: Boolean(f.isTest),
+      lines: f.lines ?? 0,
+      summary: f.summary ?? null,
+      /** The summary was written for an older version of the file */
+      summaryOutdated: Boolean(f.summary) && f.summaryBlobSha !== f.blobSha,
+      parseError: f.parseError ?? null,
+      symbols: f.symbols.map((s) => ({
+        name: s.name,
+        kind: s.kind,
+        line: s.line,
+        endLine: s.endLine,
+        exported: s.exported,
+        usedBy: map.callersOf({ path: f.path, name: s.name }).map((u) => ({ path: u.path, from: u.from, line: u.line, kind: u.kind })),
+      })),
+      importedBy: map.importersOf(f.path),
+      testedBy: map.testsFor(f.path),
+    })),
+  });
 });
 
 // POST /projects/:projectId/github/check -> run the connection check again with the stored token
@@ -289,6 +412,7 @@ projectRouter.post("/github/check", async (req, res) => {
 
 // DELETE /projects/:projectId/github -> disconnect (the token is deleted)
 projectRouter.delete("/github", async (req, res) => {
+  await forgetKnowledge(req.projectId!);
   const project = await ProjectModel.findByIdAndUpdate(req.projectId, { $unset: { github: 1 } }, { returnDocument: "after" }).lean();
   res.json({ project: projectView(project!) });
 });

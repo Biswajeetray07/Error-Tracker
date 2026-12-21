@@ -39,6 +39,40 @@ const projectSchema = new Schema(
       ),
       default: undefined,
     },
+    /** The fix agent's knowledge of the repo (Phase 12b): build state and counts.
+     *  The knowledge itself is in the CodeFile and CodeChunk collections. */
+    codeIndex: {
+      type: new Schema(
+        {
+          status: { type: String, enum: ["queued", "building", "ready", "failed"] },
+          /** What the build is doing now, e.g. "Summarising files (3/12)" */
+          progress: String,
+          /** The commit the knowledge was built from */
+          commit: String,
+          branch: String,
+          requestedAt: Date,
+          startedAt: Date,
+          builtAt: Date,
+          files: Number,
+          testFiles: Number,
+          symbols: Number,
+          summaries: Number,
+          chunks: Number,
+          /** Files left out (too big, or over the file limit) */
+          skippedFiles: Number,
+          /** Work done by the last build: 0 everywhere = nothing had changed */
+          fetched: Number,
+          summarised: Number,
+          embedded: Number,
+          /** TRACEWISE.md, the user's rules for the agent (null = none in the repo) */
+          rules: String,
+          warnings: [String],
+          error: String,
+        },
+        { _id: false },
+      ),
+      default: undefined,
+    },
   },
   { timestamps: true },
 );

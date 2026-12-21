@@ -51,3 +51,20 @@ export function alertJobId(alertId: string) {
 export function eventJobId(projectId: string, eventId: string) {
   return `${projectId}_${eventId}`;
 }
+
+export const AGENT_QUEUE = "agent";
+
+/** Fix-agent work (Phase 12). "index" = build the repo knowledge (12b). */
+export type AgentJobData = { projectId: string; task: "index" };
+
+/** One retry after a minute (the build resumes: finished files are cached). */
+export const AGENT_JOB_OPTIONS = {
+  attempts: 2,
+  backoff: { type: "fixed", delay: 60_000 },
+  removeOnComplete: { age: 3600 },
+  removeOnFail: { age: 7 * 24 * 3600 },
+} as const;
+
+export function agentJobId(projectId: string, task: AgentJobData["task"]) {
+  return `${task}_${projectId}_${Date.now()}`;
+}

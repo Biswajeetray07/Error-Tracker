@@ -33,12 +33,57 @@ export interface GitHubConnection {
   check: { ok: boolean; items: GitHubCheckItem[]; checkedAt: string | null } | null;
 }
 
+/** The fix agent's knowledge of the connected repo (Phase 12b) */
+export interface CodeIndex {
+  status: "queued" | "building" | "ready" | "failed";
+  /** What a running build is doing */
+  progress: string | null;
+  /** The commit it was built from */
+  commit: string | null;
+  branch: string | null;
+  requestedAt: string | null;
+  builtAt: string | null;
+  files: number;
+  testFiles: number;
+  symbols: number;
+  summaries: number;
+  chunks: number;
+  skippedFiles: number;
+  /** Work done by the last build (all 0 = nothing had changed) */
+  lastBuild: { fetched: number; summarised: number; embedded: number };
+  /** TRACEWISE.md (the user's rules for the agent) is in the repo */
+  rulesFound: boolean;
+  warnings: string[];
+  error: string | null;
+}
+
+export interface KnowledgeUse {
+  path: string;
+  /** The function (or "<module>") that contains the use */
+  from: string;
+  line: number;
+  kind: "call" | "new" | "ref" | "type";
+}
+
+export interface KnowledgeFile {
+  path: string;
+  isTest: boolean;
+  lines: number;
+  summary: string | null;
+  summaryOutdated: boolean;
+  parseError: string | null;
+  symbols: { name: string; kind: string; line: number; endLine: number; exported: boolean; usedBy: KnowledgeUse[] }[];
+  importedBy: string[];
+  testedBy: string[];
+}
+
 export interface Project {
   id: string;
   name: string;
   apiKey: string;
   alertWebhookUrl: string | null;
   github: GitHubConnection | null;
+  codeIndex: CodeIndex | null;
   createdAt: string;
 }
 

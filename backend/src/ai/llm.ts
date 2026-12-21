@@ -7,7 +7,12 @@ import { PermanentAiError, providerError } from "./errors.js";
 
 export type ChatMessage = { role: "system" | "user" | "assistant"; content: string };
 
-export async function chat(messages: ChatMessage[]): Promise<string> {
+export interface ChatOptions {
+  /** Longest answer allowed (default 2048). Smaller = fewer tokens counted against free-tier limits. */
+  maxTokens?: number;
+}
+
+export async function chat(messages: ChatMessage[], options: ChatOptions = {}): Promise<string> {
   if (!config.LLM_API_KEY || !config.LLM_MODEL) {
     throw new PermanentAiError("LLM_API_KEY and LLM_MODEL must be set in backend/.env");
   }
@@ -21,7 +26,7 @@ export async function chat(messages: ChatMessage[]): Promise<string> {
       temperature: 0.2, // low: we want a careful answer, not a creative one
       // The answer is a short JSON object. Kept small because free tiers (Groq)
       // limit tokens per minute, and the limit may count this reserve too.
-      max_tokens: 2048,
+      max_tokens: options.maxTokens ?? 2048,
       stream: false,
     }),
     // Free endpoints can be slow, and reasoning models think before answering

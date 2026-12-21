@@ -1,10 +1,11 @@
-import { useState, type FormEvent } from "react";
-import { Button, Card, CodeBlock, CopyButton, ErrorBox } from "../components/ui";
+import { useEffect, useState, type FormEvent } from "react";
+import { Badge, Button, Card, CodeBlock, CopyButton, ErrorBox } from "../components/ui";
 import { api, toApiError, type ApiError } from "../lib/api";
-import { dateTime } from "../lib/format";
+import { dateTime, plural } from "../lib/format";
 import { useProject } from "../lib/project-outlet";
 import { inputClass, labelClass } from "../lib/styles";
-import type { GitHubConnection } from "../lib/types";
+import type { CodeIndex, GitHubConnection, KnowledgeFile, KnowledgeUse } from "../lib/types";
+import { useApi } from "../lib/useApi";
 
 /** Where apps send their errors (shown in the setup snippets) */
 const INGEST_URL: string = import.meta.env.VITE_TRACEWISE_ENDPOINT ?? "http://localhost:4000";
@@ -22,14 +23,14 @@ export function SettingsPage() {
       </div>
       <div className="space-y-5">
         <SetupCard apiKey={project.apiKey} />
-        <GitHubCard github={project.github} base={base} onSaved={reloadProject} />
+        <GitHubCard github={project.github} codeIndex={project.codeIndex} base={base} onSaved={reloadProject} />
       </div>
     </div>
   );
 }
 
 /** The app's GitHub repo, for the AI fix agent (not needed for error tracking) */
-function GitHubCard({ github, base, onSaved }: { github: GitHubConnection | null; base: string; onSaved: () => void }) {
+function GitHubCard({ github, codeIndex, base, onSaved }: { github: GitHubConnection | null; codeIndex: CodeIndex | null; base: string; onSaved: () => void }) {
   const [repo, setRepo] = useState(github?.repo ?? "");
   const [branch, setBranch] = useState(github?.branch ?? "main");
   const [rootDir, setRootDir] = useState(github ? github.rootDir || "/" : "/");
@@ -151,7 +152,152 @@ function GitHubCard({ github, base, onSaved }: { github: GitHubConnection | null
           </div>
         )}
       </form>
+      {github && <KnowledgeSection index={codeIndex} base={base} onChanged={onSaved} />}
     </Card>
+  );
+}
+
+/** What the fix agent knows about the repo's code (Phase 12b): built from GitHub, cached by file content */
+function KnowledgeSection({ index, base, onChanged }: { index: CodeIndex | null; base: string; onChanged: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<ApiError | null>(null);
+  const [showFiles, setShowFiles] = useState(false);
+  const running = index?.status === "queued" || index?.status === "building";
+
+  // While a build runs, refresh every 3 s to show its progress
+  useEffect(() => {
+    if (!running) return;
+    const timer = setInterval(onChanged, 3000);
+    return () => clearInterval(timer);
+  }, [running, onChanged]);
+
+  // The file list is loaded when opened, and again after each finished build
+  const filesPath = showFiles && index?.builtAt ? `${base}/github/knowledge?built=${encodeURIComponent(index.builtAt)}` : null;
+  const { data, error: filesError } = useApi<{ files: KnowledgeFile[] }>(filesPath);
+
+  async function rebuild() {
+    setBusy(true);
+    setError(null);
+    try {
+      await api(`${base}/github/knowledge`, { method: "POST" });
+      onChanged();
+    } catch (err) {
+      setError(toApiError(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const appFiles = index ? index.files - index.testFiles : 0;
+  const last = index?.lastBuild;
+  return (
+    <div className="mt-4 space-y-2 border-t border-slate-100 pt-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-sm font-semibold text-slate-900">What the agent knows about your code</h3>
+        <div className="flex gap-2">
+          {index?.builtAt && (
+            <Button variant="ghost" onClick={() => setShowFiles((v) => !v)}>
+              {showFiles ? "Hide files" : "Show files"}
+            </Button>
+          )}
+          <Button disabled={busy || running} onClick={() => void rebuild()}>
+            {running ? "Building…" : index ? "Rebuild" : "Build"}
+          </Button>
+        </div>
+      </div>
+
+      {!index && <p className="text-sm text-slate-600">Not built yet. It is built automatically when the connection check passes, or with Build.</p>}
+      {index && running && (
+        <p className="text-sm text-indigo-700">
+          {index.status === "queued" ? "Queued" : "Building"}: {index.progress ?? "…"}
+        </p>
+      )}
+      {index?.status === "failed" && <p className="text-sm text-red-700">The last build failed: {index.error}</p>}
+
+      {index?.builtAt && (
+        <div className="space-y-0.5 text-sm text-slate-700">
+          <p>
+            From commit <code className="font-mono">{index.commit?.slice(0, 7)}</code> on {index.branch} · {dateTime(index.builtAt)}
+          </p>
+          <p>
+            {plural(appFiles, "app file")} and {plural(index.testFiles, "test file")} · {index.symbols} functions, types and constants mapped ·{" "}
+            {index.summaries}/{appFiles} files summarised · {index.chunks} searchable
+          </p>
+          {last && (
+            <p className="text-slate-500">
+              Last build:{" "}
+              {last.fetched + last.summarised + last.embedded === 0
+                ? "nothing had changed, everything was reused"
+                : `read ${plural(last.fetched, "changed file")}, wrote ${last.summarised} ${last.summarised === 1 ? "summary" : "summaries"}, indexed ${plural(last.embedded, "function")}`}
+            </p>
+          )}
+          <p className={index.rulesFound ? "text-emerald-700" : "text-slate-500"}>
+            {index.rulesFound ? "✓ TRACEWISE.md found: the agent follows your rules" : "No TRACEWISE.md in the root folder (optional: your rules for the agent)"}
+          </p>
+        </div>
+      )}
+
+      {index && index.warnings.length > 0 && (
+        <ul className="list-disc space-y-0.5 rounded-md border border-amber-200 bg-amber-50 py-2 pr-3 pl-7 text-sm text-amber-800">
+          {index.warnings.map((w) => (
+            <li key={w}>{w}</li>
+          ))}
+        </ul>
+      )}
+      <ErrorBox error={error ?? filesError} />
+      {showFiles && data && <KnowledgeFiles files={data.files} />}
+    </div>
+  );
+}
+
+/** Callers grouped by the function they are in: "app.post("/checkout") handler (src/server.ts:37)" */
+function usedByText(uses: KnowledgeUse[]): string {
+  const seen = new Map<string, KnowledgeUse>();
+  for (const u of uses) if (!seen.has(`${u.path}|${u.from}`)) seen.set(`${u.path}|${u.from}`, u);
+  return [...seen.values()].map((u) => `${u.from} (${u.path}:${u.line})`).join(", ");
+}
+
+function KnowledgeFiles({ files }: { files: KnowledgeFile[] }) {
+  return (
+    <ul className="divide-y divide-slate-100 rounded-md border border-slate-200">
+      {files.map((f) => (
+        <li key={f.path}>
+          <details className="px-3 py-2">
+            <summary className="flex cursor-pointer items-center gap-2 text-sm">
+              <code className="font-mono text-slate-800">{f.path}</code>
+              {f.isTest && <Badge>test</Badge>}
+              <span className="ml-auto text-xs text-slate-500">{plural(f.lines, "line")}</span>
+            </summary>
+            <div className="mt-2 space-y-2 text-sm">
+              {f.summary ? (
+                <p className="text-slate-700">
+                  {f.summary}
+                  {f.summaryOutdated && <span className="text-amber-700"> (written for an older version of the file)</span>}
+                </p>
+              ) : (
+                !f.isTest && <p className="text-slate-500">No summary yet.</p>
+              )}
+              {f.parseError && <p className="text-red-700">Could not read the code: {f.parseError}</p>}
+              {f.symbols.length > 0 && (
+                <ul className="space-y-1">
+                  {f.symbols.map((s) => (
+                    <li key={`${s.name}:${s.line}`}>
+                      <code className="font-mono text-xs text-slate-900">{s.name}</code>{" "}
+                      <span className="text-xs text-slate-500">
+                        {s.kind}, line {s.line}
+                        {s.exported ? ", exported" : ""}
+                      </span>
+                      {s.usedBy.length > 0 && <div className="ml-4 text-xs text-slate-600">used by {usedByText(s.usedBy)}</div>}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {f.testedBy.length > 0 && <p className="text-xs text-slate-600">Tested by {f.testedBy.join(", ")}</p>}
+            </div>
+          </details>
+        </li>
+      ))}
+    </ul>
   );
 }
 

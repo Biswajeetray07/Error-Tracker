@@ -1,10 +1,13 @@
 import { Queue, type JobsOptions } from "bullmq";
 import { onRedisError, redis } from "./redis.js";
 import {
+  AGENT_JOB_OPTIONS,
+  AGENT_QUEUE,
   AI_JOB_OPTIONS,
   AI_QUEUE,
   EVENTS_QUEUE,
   LOGS_QUEUE,
+  type AgentJobData,
   type AiJobData,
   type EventJobData,
   type LogsJobData,
@@ -67,7 +70,9 @@ export const eventsQueue = selfHealingQueue<EventJobData>(EVENTS_QUEUE, defaultJ
 export const logsQueue = selfHealingQueue<LogsJobData>(LOGS_QUEUE, defaultJobOptions);
 /** "Regenerate" button on the issue page (the worker queues new issues itself) */
 export const aiQueue = selfHealingQueue<AiJobData>(AI_QUEUE, AI_JOB_OPTIONS);
+/** Fix agent (Phase 12): repo knowledge builds */
+export const agentQueue = selfHealingQueue<AgentJobData>(AGENT_QUEUE, AGENT_JOB_OPTIONS);
 
 export async function closeQueues() {
-  await Promise.all([eventsQueue.close(), logsQueue.close(), aiQueue.close()]);
+  await Promise.all([eventsQueue.close(), logsQueue.close(), aiQueue.close(), agentQueue.close()]);
 }

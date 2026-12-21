@@ -2,6 +2,8 @@
 //   events -> stored in MongoDB, grouped into issues (+ alert records)
 //   logs   -> stored in MongoDB
 //   alerts -> sent to the project's Discord / Slack webhook
+//   ai     -> AI root-cause analysis of new issues
+//   agent  -> fix agent work: building a connected repo's knowledge (Phase 12b)
 // Run it next to the API: npm run worker
 //
 // You can run several workers at once (more terminals / containers); the
@@ -10,9 +12,11 @@ import { Queue, UnrecoverableError, Worker } from "bullmq";
 import { Redis } from "ioredis";
 import { analyzeIssue, markAiFailed, markAiPending } from "./ai/analyze.js";
 import { PermanentAiError } from "./ai/errors.js";
+import { buildKnowledge, markKnowledgeFailed } from "./agent/knowledge.js";
 import { aiConfig, config } from "./config.js";
 import { assertReplicaSet, connectDB, disconnectDB } from "./db.js";
 import {
+  AGENT_QUEUE,
   AI_JOB_OPTIONS,
   AI_QUEUE,
   ALERTS_QUEUE,
@@ -20,6 +24,7 @@ import {
   LOGS_QUEUE,
   aiJobId,
   alertJobId,
+  type AgentJobData,
   type AiJobData,
   type AlertJobData,
   type EventJobData,
@@ -105,6 +110,26 @@ async function main() {
         return await analyzeIssue(job.data.issueId);
       } catch (err) {
         // Wrong key, unknown model...: retrying cannot help
+        if (err instanceof PermanentAiError) throw new UnrecoverableError(err.message);
+        throw err;
+      }
+    },
+    { connection, concurrency: 1 },
+  );
+
+  // --- Fix agent (Phase 12) ------------------------------------------------------
+  // One job at a time: it calls GitHub, the LLM and Voyage, all rate-limited.
+  const agentWorker = new Worker<AgentJobData, string>(
+    AGENT_QUEUE,
+    async (job) => {
+      try {
+        const r = await buildKnowledge(job.data.projectId);
+        return (
+          `${r.files} files (${r.testFiles} tests), ${r.symbols} symbols, ${r.summaries} summaries, ${r.chunks} searchable; ` +
+          `this build: ${r.fetched} read, ${r.summarised} summarised, ${r.embedded} embedded` +
+          (r.warnings.length ? ` | ${r.warnings.join(" | ")}` : "")
+        );
+      } catch (err) {
         if (err instanceof PermanentAiError) throw new UnrecoverableError(err.message);
         throw err;
       }
@@ -200,6 +225,17 @@ async function main() {
     if (final) markAiFailed(job.data.issueId, err.message).catch(() => {});
   });
 
+  agentWorker.on("completed", (job, result) => {
+    console.log(`Code knowledge for project ${job.data.projectId}: ${result}`);
+  });
+  agentWorker.on("failed", (job, err) => {
+    if (!job) return;
+    const maxAttempts = job.opts.attempts ?? 1;
+    const final = err.name === "UnrecoverableError" || job.attemptsMade >= maxAttempts;
+    console.error(`Code knowledge for project ${job.data.projectId} failed (attempt ${job.attemptsMade}/${maxAttempts}): ${err.message}`);
+    if (final) markKnowledgeFailed(job.data.projectId, err.message).catch(() => {});
+  });
+
   let lastError = "";
   const onWorkerError = (err: Error) => {
     if (err.message !== lastError) console.error(`Worker error: ${err.message}`);
@@ -211,6 +247,7 @@ async function main() {
   alertsQueue.on("error", onWorkerError);
   aiWorker.on("error", onWorkerError);
   aiQueue.on("error", onWorkerError);
+  agentWorker.on("error", onWorkerError);
 
   const STATS_EVERY_MS = 5000;
   const stats = setInterval(() => {
@@ -232,11 +269,12 @@ async function main() {
   console.log(
     `Worker listening on queues "${EVENTS_QUEUE}" ` +
       `(batches of up to ${config.WORKER_BATCH_SIZE}, max wait ${config.WORKER_BATCH_WAIT_MS} ms), ` +
-      `"${LOGS_QUEUE}", "${ALERTS_QUEUE}" and "${AI_QUEUE}"`,
+      `"${LOGS_QUEUE}", "${ALERTS_QUEUE}", "${AI_QUEUE}" and "${AGENT_QUEUE}"`,
   );
   console.log(
     `AI: summaries ${aiConfig.summaries ? `on (${config.LLM_MODEL})` : "off (set LLM_API_KEY + LLM_MODEL)"}, ` +
-      `similar issues ${aiConfig.embeddings ? `on (${config.EMBEDDING_MODEL})` : "off (set VOYAGE_API_KEY)"}`,
+      `similar issues ${aiConfig.embeddings ? `on (${config.EMBEDDING_MODEL})` : "off (set VOYAGE_API_KEY)"}, ` +
+      `code search ${aiConfig.embeddings ? `on (${config.CODE_EMBEDDING_MODEL})` : "off (set VOYAGE_API_KEY)"}`,
   );
 
   // --- Shutdown: finish the jobs in hand, then exit --------------------------
@@ -244,7 +282,7 @@ async function main() {
     console.log(`${signal} received, finishing current jobs...`);
     clearInterval(stats);
     clearInterval(sweeper);
-    const closing = Promise.all([eventsWorker.close(), logsWorker.close(), alertsWorker.close(), aiWorker.close()]);
+    const closing = Promise.all([eventsWorker.close(), logsWorker.close(), alertsWorker.close(), aiWorker.close(), agentWorker.close()]);
     await batcher.flush(); // write the partly filled batch so those jobs complete
     await closing;
     await Promise.all([alertsQueue.close(), aiQueue.close()]);
