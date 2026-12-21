@@ -24,6 +24,7 @@
     "test:preview": "tsx scripts/test-preview.ts",
     "test:apply": "tsx scripts/test-apply.ts",
     "test:confirm": "tsx scripts/test-confirm.ts",
+    "test:agent": "tsx scripts/test-agent.ts",
     "set:webhook": "tsx scripts/set-webhook.ts",
     "claim:demo": "tsx scripts/claim-demo.ts"
   },

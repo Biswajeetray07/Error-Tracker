@@ -5,8 +5,14 @@ for the AI fix agent (Phase 12). This list lives **only in the Tracewise repo**:
 the agent reads the shop's repo, so nothing there hints at the bugs.
 
 The shop's own tests pass with all 5 bugs present (they don't cover these cases),
-like real projects. `npm run test:agent` (Phase 12e) checks each fix with a
-**hidden test** the agent never sees.
+like real projects. `npm run test:agent` (Phase 12e) checks each fix with
+**hidden tests** the agent never sees (`backend/scripts/lib/hidden-tests.ts`: real
+requests to the shop built from the agent's branch, with the answers the rules
+below require).
+
+**Keep all 5 bugs in the shop's `main`.** If you merge one of the agent's fixes
+(to try the merge flow), revert it afterwards with GitHub's Revert button, or
+`test:agent` refuses to run.
 
 | # | Trigger (shop on http://localhost:5003) | Crash | Where | Correct fix (per `TRACEWISE.md`) |
 |---|---|---|---|---|
