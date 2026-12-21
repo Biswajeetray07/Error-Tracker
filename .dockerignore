@@ -1,0 +1,16 @@
+# Keep secrets, installed packages and build output out of every Docker image
+**/node_modules
+**/dist
+**/.env
+**/.env.*
+*.env
+*credentials*
+**/*.log
+**/*.tsbuildinfo
+.git
+.claude
+.agents
+CLAUDE.md
+docs
+demo-app
+tracewise-demo-shop

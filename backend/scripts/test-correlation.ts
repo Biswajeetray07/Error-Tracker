@@ -8,14 +8,14 @@
 // plus unrelated log lines from another request, then checks that the
 // context endpoint returns exactly the right logs.
 import { randomBytes, randomUUID } from "node:crypto";
-import { config } from "../src/config.js";
+import { API_BASE } from "./lib/api-url.js";
 import { connectDB, disconnectDB } from "../src/db.js";
 import { AlertModel, EventModel, IssueModel, LogEntryModel, ProjectModel, UserModel } from "../src/models/index.js";
 import { SessionClient } from "./lib/client.js";
 import { processLogs } from "../src/processing/process-logs.js";
 import { LogsPayloadSchema } from "../src/ingest/schemas.js";
 
-const BASE = `http://localhost:${config.PORT}`;
+const BASE = API_BASE;
 
 /** POST like the SDK will: on 429/503 wait for Retry-After and resend. */
 async function post(path: string, apiKey: string, body: object) {

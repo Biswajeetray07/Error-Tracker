@@ -11,13 +11,13 @@
 //   with its breadcrumbs AND is linked to the backend crash + logs of the same
 //   request.
 import { randomBytes, randomUUID } from "node:crypto";
-import { config } from "../src/config.js";
+import { API_BASE } from "./lib/api-url.js";
 import { connectDB, disconnectDB } from "../src/db.js";
 import { AlertModel, EventModel, IssueModel, ProjectModel } from "../src/models/index.js";
 import { getEventContext } from "../src/services/event-context.js";
 import { Checks } from "./lib/client.js";
 
-const BASE = `http://localhost:${config.PORT}`;
+const BASE = API_BASE;
 const PAGE = process.env["DEMO_API_URL"] ?? "http://localhost:5001";
 const PAGE_ORIGIN = new URL(PAGE).origin;
 const skipClick = process.argv.includes("--skip-click");

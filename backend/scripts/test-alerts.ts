@@ -12,11 +12,11 @@
 import http from "node:http";
 import type { Types } from "mongoose";
 import { randomBytes, randomUUID } from "node:crypto";
-import { config } from "../src/config.js";
+import { API_BASE } from "./lib/api-url.js";
 import { connectDB, disconnectDB } from "../src/db.js";
 import { AlertModel, EventModel, IssueModel, LogEntryModel, ProjectModel } from "../src/models/index.js";
 
-const API = `http://localhost:${config.PORT}/api/v1/events`;
+const API = `${API_BASE}/api/v1/events`;
 const HOOK_PORT = 4999;
 const BURST = 5000;
 

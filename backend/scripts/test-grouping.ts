@@ -6,7 +6,7 @@
 // Creates a throw-away project, sends events through the real API, waits for
 // the worker, checks the results in MongoDB, then deletes the test data.
 import { randomBytes, randomUUID } from "node:crypto";
-import { config } from "../src/config.js";
+import { API_BASE } from "./lib/api-url.js";
 import { connectDB, disconnectDB } from "../src/db.js";
 import { EventModel, IssueModel, ProjectModel } from "../src/models/index.js";
 import type { Types } from "mongoose";
@@ -14,7 +14,7 @@ import { processEvents } from "../src/processing/process-events.js";
 import type { EventJobData } from "../src/jobs.js";
 import { EventPayloadSchema } from "../src/ingest/schemas.js";
 
-const API = `http://localhost:${config.PORT}/api/v1/events`;
+const API = `${API_BASE}/api/v1/events`;
 const BURST = 1000;
 
 type Frame = { function: string; file: string; line: number; column: number; inApp: boolean };

@@ -25,6 +25,8 @@
     "test:apply": "tsx scripts/test-apply.ts",
     "test:confirm": "tsx scripts/test-confirm.ts",
     "test:agent": "tsx scripts/test-agent.ts",
+    "test:docker": "tsx scripts/test-docker.ts",
+    "test:burst": "tsx scripts/test-burst.ts",
     "set:webhook": "tsx scripts/set-webhook.ts",
     "claim:demo": "tsx scripts/claim-demo.ts"
   },

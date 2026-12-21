@@ -1,7 +1,7 @@
 // Tiny HTTP client for test scripts: remembers the login cookie like a browser.
-import { config } from "../../src/config.js";
+import { API_BASE } from "./api-url.js";
 
-export const BASE_URL = `http://localhost:${config.PORT}`;
+export const BASE_URL = API_BASE;
 
 export type ApiResponse = { status: number; body: any; headers: Headers }; // eslint-disable-line @typescript-eslint/no-explicit-any
 

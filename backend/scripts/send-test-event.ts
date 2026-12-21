@@ -6,13 +6,13 @@
 //
 // Uses the "Demo App" project's API key (create it with: npm run seed).
 import { randomUUID } from "node:crypto";
-import { config } from "../src/config.js";
+import { API_BASE } from "./lib/api-url.js";
 import { connectDB, disconnectDB } from "../src/db.js";
 import { ProjectModel } from "../src/models/index.js";
 
 const count = Number(process.argv.find((a) => /^\d+$/.test(a)) ?? 1);
 const sameId = process.argv.includes("--same-id");
-const endpoint = `http://localhost:${config.PORT}/api/v1/events`;
+const endpoint = `${API_BASE}/api/v1/events`;
 
 function makeEvent(eventId: string) {
   return {

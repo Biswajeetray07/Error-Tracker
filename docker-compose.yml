@@ -1,0 +1,93 @@
+# Tracewise in Docker
+#   docker compose up -d --build
+#   Dashboard: http://localhost:8080     API for the SDKs: http://localhost:4000
+#
+# Keys and secrets (JWT_SECRET, LLM/Voyage keys, SECRETS_KEY) come from
+# backend/.env, which is never committed. The database, Redis and dashboard
+# addresses from that file are replaced below with these containers.
+name: tracewise
+
+x-backend: &backend
+  build:
+    context: .
+    dockerfile: backend/Dockerfile
+  image: tracewise-backend
+  init: true
+  env_file: backend/.env
+  environment:
+    NODE_ENV: production
+    PORT: "4000"
+    MONGODB_URI: mongodb://mongo:27017/tracewise?directConnection=true
+    REDIS_URL: redis://redis:6379
+    DASHBOARD_URL: http://localhost:8080
+    # Per-project ingestion limit (429 above it). The burst test can raise it from the shell:
+    #   $env:RATE_LIMIT_PER_SECOND=100000; docker compose up -d
+    RATE_LIMIT_PER_SECOND: ${RATE_LIMIT_PER_SECOND:-500}
+  depends_on:
+    mongo:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+  restart: unless-stopped
+
+services:
+  # MongoDB with Atlas Search + Vector Search, as a single-node replica set
+  # (transactions). Built-in health check: mongod and search are ready.
+  mongo:
+    image: mongodb/mongodb-atlas-local:8.3
+    hostname: mongo
+    volumes:
+      - mongo-db:/data/db
+      - mongo-config:/data/configdb
+      - mongo-search:/data/mongot
+    restart: unless-stopped
+
+  # BullMQ needs Redis to never evict keys
+  redis:
+    image: redis:8-alpine
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  api:
+    <<: *backend
+    ports:
+      - "${API_PORT:-4000}:4000"
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://localhost:4000/health').then(r => r.json()).then(h => process.exit(h.db === 'up' && h.redis === 'up' ? 0 : 1), () => process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+
+  worker:
+    <<: *backend
+    command: ["node_modules/.bin/tsx", "src/worker.ts"]
+
+  dashboard:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    image: tracewise-dashboard
+    ports:
+      - "${DASHBOARD_PORT:-8080}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  mongo-db:
+  mongo-config:
+  mongo-search:
+  redis-data:
