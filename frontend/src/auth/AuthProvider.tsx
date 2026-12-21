@@ -29,21 +29,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo<AuthValue>(() => {
-    const signedIn = (res: { accessToken: string; user: User }) => {
+    const signedIn = async (res: { accessToken: string; user: User }) => {
       setAccessToken(res.accessToken);
-      setUser(res.user);
+      // /me adds the role (admin or not), which the login answer does not carry
+      const me = await api<{ user: User }>("/api/auth/me").catch(() => null);
+      setUser(me?.user ?? res.user);
     };
     return {
       user,
       checking,
       async login(email, password) {
-        signedIn(await api<{ accessToken: string; user: User }>("/api/auth/login", { body: { email, password } }));
+        await signedIn(await api<{ accessToken: string; user: User }>("/api/auth/login", { body: { email, password } }));
       },
       register(name, email, password) {
         return api<PendingSignup>("/api/auth/register", { body: { name: name.trim() || undefined, email, password } });
       },
       async verify(registrationToken, otp) {
-        signedIn(await api<{ accessToken: string; user: User }>("/api/auth/verify", { body: { registrationToken, otp } }));
+        await signedIn(await api<{ accessToken: string; user: User }>("/api/auth/verify", { body: { registrationToken, otp } }));
       },
       async logout() {
         await api("/api/auth/logout", { method: "POST" }).catch(() => {});

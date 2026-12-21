@@ -85,6 +85,9 @@ export const SIGN_UP_EXPIRED_MESSAGE =
 export const ACCOUNT_EXISTS_MESSAGE = "An account with this email already exists";
 
 /** 403 on login for an account created before sign-ups required a verified email. */
+/** 403 on login, 401 on refresh, for an account an admin disabled. */
+export const ACCOUNT_DISABLED_MESSAGE = "This account has been disabled. Contact the administrator.";
+
 export const UNVERIFIED_LOGIN_MESSAGE =
   "Please finish signing up: register again with this email to get a new verification code.";
 
@@ -279,6 +282,11 @@ export class AuthService {
       throw new ForbiddenError(UNVERIFIED_LOGIN_MESSAGE);
     }
 
+    // Checked after the password, so the answer never says anything to someone without it
+    if (user.disabledAt) {
+      throw new ForbiddenError(ACCOUNT_DISABLED_MESSAGE);
+    }
+
     return this.startSession(user, meta);
   }
 
@@ -371,6 +379,9 @@ export class AuthService {
     // 5. User existence check
     if (!session.user || !session.user.isEmailVerified) {
       throw new RefreshSessionError("User not found or unverified", true);
+    }
+    if (session.user.disabledAt) {
+      throw new RefreshSessionError(ACCOUNT_DISABLED_MESSAGE, true);
     }
 
     // 6. Generate new rotated tokens

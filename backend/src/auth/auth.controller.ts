@@ -120,6 +120,6 @@ export const authController = {
   me: async (req: Request, res: Response) => {
     const user = req.user ? await authRepository.findUserForAuth(req.user.id) : null;
     if (!user) throw new UnauthorizedError("User no longer exists");
-    res.json({ user: toAuthUserDTO(user) });
+    res.json({ user: { ...toAuthUserDTO(user), role: user.role } });
   },
 };

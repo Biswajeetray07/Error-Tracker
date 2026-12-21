@@ -13,6 +13,9 @@ const userSchema = new Schema(
     verifiedAt: { type: Date, default: null },
     /** Raised on password change/reset and refresh-token reuse: every access token issued before stops working */
     tokenVersion: { type: Number, default: 0 },
+    /** Set by an admin: the account cannot sign in until enabled again */
+    disabledAt: { type: Date, default: null },
+    disabledReason: { type: String, default: null },
   },
   { timestamps: true },
 );

@@ -28,13 +28,16 @@ export async function authenticate(req: Request, _res: Response, next: NextFunct
     const user = await authRepository.findUserForAuth(payload.userId);
     if (!user) throw new UnauthorizedError("User no longer exists");
 
+    // Disabling also revokes the tokens; this covers a token checked in the same instant
+    if (user.disabledAt) throw new UnauthorizedError("This account has been disabled. Contact the administrator.");
+
     // Reject tokens issued before the user's sessions were revoked
     if (payload.tv !== user.tokenVersion) {
       throw new UnauthorizedError("Access token has been revoked. Please log in again.");
     }
 
     // tokenVersion is deliberately not exposed on req.user
-    req.user = { id: user.id, email: user.email, name: user.name, isEmailVerified: user.isEmailVerified, createdAt: user.createdAt };
+    req.user = { id: user.id, email: user.email, name: user.name, isEmailVerified: user.isEmailVerified, createdAt: user.createdAt, role: user.role };
     req.userId = user.id;
     next();
   } catch (error) {

@@ -5,6 +5,7 @@ import { isRedisReady } from "./redis.js";
 import { eventsQueue, logsQueue } from "./queues.js";
 import { ingestRouter } from "./routes/ingest.js";
 import { dashboardRouter } from "./routes/dashboard.js";
+import { adminRouter } from "./routes/admin.js";
 import { githubRedirectRouter } from "./routes/github-redirects.js";
 import { ZodError } from "zod";
 import { authRouter } from "./auth/auth.routes.js";
@@ -65,6 +66,9 @@ export function createApp() {
 
   // Dashboard API (needs login; each project only visible to its owner)
   app.use("/api/dashboard", dashboardRouter);
+
+  // Admin dashboard (signed-in admins only; everyone else gets 404)
+  app.use("/api/admin", adminRouter);
 
   // Where GitHub sends the browser back after "Connect with GitHub"
   app.use("/api/github", githubRedirectRouter);

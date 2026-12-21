@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { Link, Navigate, useLocation, useNavigate } from "react-router";
+import { Link, Navigate, useLocation } from "react-router";
 import { useAuth } from "../auth/context";
 import { Button, ErrorBox } from "../components/ui";
 import { toApiError, type ApiError } from "../lib/api";
@@ -8,10 +8,10 @@ import { AuthShell } from "./AuthShell";
 
 export function LoginPage() {
   const { user, checking, login } = useAuth();
-  const navigate = useNavigate();
   const location = useLocation();
   const state = location.state as { from?: string; message?: string } | null;
-  const from = state?.from ?? "/";
+  // An admin picks "My projects" or "Admin" first (/start); everyone else goes to their projects
+  const from = state?.from ?? (user?.role === "admin" ? "/start" : "/");
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -25,8 +25,8 @@ export function LoginPage() {
     setBusy(true);
     setError(null);
     try {
+      // Signed in: the <Navigate> above takes over (it knows by then whether this is an admin)
       await login(email, password);
-      navigate(from, { replace: true });
     } catch (err) {
       setError(toApiError(err));
     } finally {
@@ -74,7 +74,8 @@ export function LoginPage() {
           />
         </div>
         <ErrorBox error={error} />
-        {error?.status === 403 && (
+        {/* 403 = an account made before sign-ups were verified (not a disabled account) */}
+        {error?.status === 403 && !error.message.includes("disabled") && (
           <p className="text-sm text-slate-600">
             <Link className="font-medium text-indigo-600 hover:underline" to="/signup">
               Sign up again with this email

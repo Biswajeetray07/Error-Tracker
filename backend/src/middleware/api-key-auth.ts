@@ -6,11 +6,11 @@ import { ProjectModel } from "../models/index.js";
 // valid keys are cached in memory for a minute.
 const CACHE_TTL_MS = 60_000;
 const CACHE_MAX = 10_000;
-const cache = new Map<string, { projectId: string; expiresAt: number }>();
+const cache = new Map<string, { projectId: string; paused: boolean; expiresAt: number }>();
 
 /**
- * Drop a key from the cache right away (called when a key is rotated), so the
- * old key stops working immediately in this API process. Other API processes
+ * Drop a key from the cache right away (called when a key is rotated, or an admin
+ * pauses or resumes the project), so the change applies immediately in this API process. Other API processes
  * (if you run several) stop accepting it within CACHE_TTL_MS.
  */
 export function forgetApiKey(apiKey: string) {
@@ -29,21 +29,24 @@ export async function apiKeyAuth(req: Request, res: Response, next: NextFunction
     return;
   }
 
-  const cached = cache.get(apiKey);
-  if (cached && cached.expiresAt > Date.now()) {
-    req.projectId = cached.projectId;
-    return next();
+  let entry = cache.get(apiKey);
+  if (!entry || entry.expiresAt <= Date.now()) {
+    const project = await ProjectModel.findOne({ apiKey }, { _id: 1, ingestPausedAt: 1 }).lean();
+    if (!project) {
+      res.status(401).json({ error: "Invalid API key" });
+      return;
+    }
+    if (cache.size >= CACHE_MAX) cache.clear();
+    entry = { projectId: project._id.toString(), paused: Boolean(project.ingestPausedAt), expiresAt: Date.now() + CACHE_TTL_MS };
+    cache.set(apiKey, entry);
   }
 
-  const project = await ProjectModel.findOne({ apiKey }, { _id: 1 }).lean();
-  if (!project) {
-    res.status(401).json({ error: "Invalid API key" });
+  // Paused by an admin: refused, and not worth retrying soon (the SDK drops it)
+  if (entry.paused) {
+    res.status(403).json({ error: "This project is paused by the Tracewise administrator" });
     return;
   }
-
-  if (cache.size >= CACHE_MAX) cache.clear();
-  const projectId = project._id.toString();
-  cache.set(apiKey, { projectId, expiresAt: Date.now() + CACHE_TTL_MS });
+  const projectId = entry.projectId;
 
   req.projectId = projectId;
   next();

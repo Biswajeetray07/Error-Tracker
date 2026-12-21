@@ -12,6 +12,8 @@ const projectSchema = new Schema(
     /** Write-only key used by the SDK. Visible inside browser apps, so it can
      *  only SEND data, never read it. */
     apiKey: { type: String, required: true, unique: true },
+    /** Set by an admin: the SDK's events and logs for this project are refused (403) */
+    ingestPausedAt: { type: Date, default: null },
     /** Discord / Slack (or any) webhook that receives alerts. No URL = no alerts. */
     alertWebhookUrl: String,
     /** The app's GitHub repo, for the AI fix agent (Phase 12). Not needed for error tracking. */

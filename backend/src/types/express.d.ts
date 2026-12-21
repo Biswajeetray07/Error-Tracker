@@ -9,7 +9,7 @@ declare global {
       /** The signed-in dashboard user's id: set by authenticate (requireAuth). */
       userId?: string;
       /** The signed-in dashboard user: set by authenticate. */
-      user?: { id: string; email: string; name: string | null; isEmailVerified: boolean; createdAt: Date };
+      user?: { id: string; email: string; name: string | null; isEmailVerified: boolean; createdAt: Date; role: "user" | "admin" };
     }
   }
 }

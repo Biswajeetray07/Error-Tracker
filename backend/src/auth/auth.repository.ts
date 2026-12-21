@@ -1,3 +1,4 @@
+import { isAdminEmail } from "../config.js";
 import mongoose, { type ClientSession } from "mongoose";
 import {
   AuthLockModel,
@@ -83,6 +84,8 @@ export interface PendingRegistrationRecord {
 export interface UserRecord extends SignedInUser {
   passwordHash: string;
   isEmailVerified: boolean;
+  /** Set when an admin disabled the account */
+  disabledAt?: Date | null;
 }
 
 export interface SessionRecord {
@@ -91,7 +94,7 @@ export interface SessionRecord {
   expiresAt: Date;
   revokedAt: Date | null;
   /** null when the account no longer exists */
-  user: { id: string; isEmailVerified: boolean; tokenVersion: number } | null;
+  user: { id: string; isEmailVerified: boolean; tokenVersion: number; disabledAt?: Date | null } | null;
 }
 
 export interface SessionData {
@@ -119,6 +122,8 @@ export interface AuthUserRecord {
   isEmailVerified: boolean;
   createdAt: Date;
   tokenVersion: number;
+  role: "user" | "admin";
+  disabledAt: Date | null;
 }
 
 const isObjectId = (id: string) => mongoose.isValidObjectId(id) && /^[0-9a-f]{24}$/i.test(id);
@@ -185,7 +190,12 @@ export class AuthRepository {
   async findUserByEmail(email: string): Promise<UserRecord | null> {
     const user = await UserModel.findOne({ email }).select("+passwordHash").lean();
     if (!user) return null;
-    return { ...toSignedInUser(user), passwordHash: user.passwordHash, isEmailVerified: user.isEmailVerified ?? false };
+    return {
+      ...toSignedInUser(user),
+      passwordHash: user.passwordHash,
+      isEmailVerified: user.isEmailVerified ?? false,
+      disabledAt: user.disabledAt ?? null,
+    };
   }
 
   /** The signed-in user for authenticate(); null for an unknown or malformed id */
@@ -200,6 +210,8 @@ export class AuthRepository {
       isEmailVerified: user.isEmailVerified ?? false,
       createdAt: user.createdAt,
       tokenVersion: user.tokenVersion ?? 0,
+      role: isAdminEmail(user.email) ? "admin" : "user",
+      disabledAt: user.disabledAt ?? null,
     };
   }
 
@@ -457,13 +469,20 @@ export class AuthRepository {
   async findSessionByTokenHash(tokenHash: string): Promise<SessionRecord | null> {
     const session = await AuthSessionModel.findOne({ tokenHash }).lean();
     if (!session) return null;
-    const user = await UserModel.findById(session.userId).select({ isEmailVerified: 1, tokenVersion: 1 }).lean();
+    const user = await UserModel.findById(session.userId).select({ isEmailVerified: 1, tokenVersion: 1, disabledAt: 1 }).lean();
     return {
       id: String(session._id),
       userId: String(session.userId),
       expiresAt: session.expiresAt,
       revokedAt: session.revokedAt ?? null,
-      user: user ? { id: String(user._id), isEmailVerified: user.isEmailVerified ?? false, tokenVersion: user.tokenVersion ?? 0 } : null,
+      user: user
+        ? {
+            id: String(user._id),
+            isEmailVerified: user.isEmailVerified ?? false,
+            tokenVersion: user.tokenVersion ?? 0,
+            disabledAt: user.disabledAt ?? null,
+          }
+        : null,
     };
   }
 

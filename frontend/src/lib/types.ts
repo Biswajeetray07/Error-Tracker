@@ -8,6 +8,8 @@ export interface User {
   id: string;
   email: string;
   name: string | null;
+  /** From GET /api/auth/me. "admin" = listed in ADMIN_EMAILS (backend/.env): sees the Admin pages. */
+  role?: "user" | "admin";
 }
 
 /** POST /api/auth/register: the sign-up waits for the emailed code */

@@ -42,6 +42,9 @@ const EnvSchema = z.object({
   /** Proxies in front of the API (Docker's nginx = 1), so the client address comes from X-Forwarded-For */
   TRUST_PROXY: z.coerce.number().int().min(0).default(0),
 
+  /** Admin dashboard (/admin): the accounts with these emails, comma-separated. Empty = no admin. */
+  ADMIN_EMAILS: z.string().default(""),
+
   // --- Email (sign-up and password-reset codes), any SMTP server. Gmail: an app password. ---
   MAIL_HOST: z.string().default("smtp.gmail.com"),
   MAIL_PORT: z.coerce.number().int().positive().default(465),
@@ -107,6 +110,20 @@ export const authConfig = {
   mailEnabled: Boolean(config.MAIL_USER && config.MAIL_PASS),
   mailFrom: config.MAIL_FROM ?? config.MAIL_USER,
 };
+
+const adminEmails = new Set(
+  config.ADMIN_EMAILS.split(",")
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean),
+);
+
+/** Admins are set only in .env (ADMIN_EMAILS): nobody can become one from the app */
+export function isAdminEmail(email: string): boolean {
+  return adminEmails.has(email.trim().toLowerCase());
+}
+
+/** The ADMIN_EMAILS list, lowercased */
+export const adminEmailList = [...adminEmails];
 
 /** What the AI step can do with the keys in .env */
 export const aiConfig = {
