@@ -13,6 +13,8 @@ const logEntrySchema = new Schema({
   requestId: String,
   /** Which service wrote it, e.g. "api", "payments" */
   service: String,
+  /** Which release wrote it (SDK 12d-2+) */
+  release: String,
   level: { type: String, enum: LOG_LEVELS, required: true },
   message: { type: String, required: true },
   attributes: { type: Schema.Types.Mixed },

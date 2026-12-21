@@ -326,12 +326,14 @@ Rules:
 - No try/catch, no "any", no ts-ignore or eslint-disable. No new packages.
 - Keep the file's code style.`;
 
-export function buildPatchPrompt(plan: Plan, files: { path: string; text: string | null }[], rules: string | null): string {
+/** `extra`: more to say before the request (Apply's retries: the failed test output) */
+export function buildPatchPrompt(plan: Plan, files: { path: string; text: string | null }[], rules: string | null, extra?: string): string {
   const parts = ["# Approved plan", JSON.stringify(plan, null, 2), "", "# Project rules (TRACEWISE.md)", rules ? clip(rules, 4000) : "(none)", "", "# Current files"];
   for (const f of files) {
     if (f.text === null) parts.push(`## ${f.path}`, "(does not exist yet: CREATE it)");
     else parts.push(`## ${f.path}`, fence(f.text));
   }
+  if (extra) parts.push("", extra);
   parts.push("", "Write the edit blocks now.");
   return parts.join("\n");
 }

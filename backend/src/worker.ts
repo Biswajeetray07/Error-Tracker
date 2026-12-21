@@ -3,7 +3,8 @@
 //   logs   -> stored in MongoDB
 //   alerts -> sent to the project's Discord / Slack webhook
 //   ai     -> AI root-cause analysis of new issues
-//   agent  -> fix agent work: building a connected repo's knowledge (12b), preparing fix previews (12c)
+//   agent  -> fix agent work: building a connected repo's knowledge (12b), preparing fix previews (12c),
+//             applying a fix: commit, GitHub Actions, pull request (12d)
 // Run it next to the API: npm run worker
 //
 // You can run several workers at once (more terminals / containers); the
@@ -14,15 +15,19 @@ import { analyzeIssue, markAiFailed, markAiPending } from "./ai/analyze.js";
 import { PermanentAiError } from "./ai/errors.js";
 import { buildKnowledge, markKnowledgeFailed } from "./agent/knowledge.js";
 import { markFixFailed, prepareFix } from "./agent/preview.js";
+import { markApplyFailed, startApply, watchFix } from "./agent/apply.js";
+import { trackFixes } from "./agent/track.js";
 import { aiConfig, config } from "./config.js";
 import { assertReplicaSet, connectDB, disconnectDB } from "./db.js";
 import {
+  AGENT_JOB_OPTIONS,
   AGENT_QUEUE,
   AI_JOB_OPTIONS,
   AI_QUEUE,
   ALERTS_QUEUE,
   EVENTS_QUEUE,
   LOGS_QUEUE,
+  agentJobId,
   aiJobId,
   alertJobId,
   type AgentJobData,
@@ -39,6 +44,8 @@ import { deliverAlert, type DeliveryResult } from "./alerts/deliver.js";
 
 /** An alert still "pending" after this long is queued again by the sweeper. */
 const SWEEP_AFTER_MS = 30_000;
+/** How often the fix tracker looks at fixes with a pull request (merged? confirmed in production?) */
+const TRACK_FIXES_MS = 60_000;
 
 async function main() {
   await connectDB();
@@ -120,6 +127,8 @@ async function main() {
 
   // --- Fix agent (Phase 12) ------------------------------------------------------
   // One job at a time: it calls GitHub, the LLM and Voyage, all rate-limited.
+  // Apply's "watch" jobs queue themselves again while GitHub Actions runs.
+  const agentQueue = new Queue<AgentJobData>(AGENT_QUEUE, { connection, defaultJobOptions: AGENT_JOB_OPTIONS });
   const agentWorker = new Worker<AgentJobData, string>(
     AGENT_QUEUE,
     async (job) => {
@@ -127,6 +136,15 @@ async function main() {
         if (job.data.task === "preview") {
           const fixId = job.data.fixId;
           return await prepareFix(fixId, (line) => console.log(`Fix ${fixId}: ${line}`));
+        }
+        if (job.data.task === "apply" || job.data.task === "watch") {
+          const { fixId, projectId } = job.data;
+          const log = (line: string) => console.log(`Fix ${fixId}: ${line}`);
+          const step = job.data.task === "apply" ? await startApply(fixId, log) : await watchFix(fixId, log);
+          if (!step.done) {
+            await agentQueue.add("watch", { projectId, task: "watch", fixId }, { jobId: agentJobId(projectId, "watch"), delay: step.watchInMs });
+          }
+          return step.result;
         }
         const r = await buildKnowledge(job.data.projectId);
         return (
@@ -162,6 +180,21 @@ async function main() {
       sweeping = false;
     }
   }, SWEEP_AFTER_MS);
+
+  // Fix tracker (Phase 12d-2): PR merged or closed? Fix confirmed in production,
+  // or did the crash come back? Its "fix_failed" alerts go out via the sweeper above.
+  let tracking = false;
+  const tracker = setInterval(async () => {
+    if (tracking) return;
+    tracking = true;
+    try {
+      await trackFixes((line) => console.log(line));
+    } catch (err) {
+      console.error(`Fix tracker: ${err instanceof Error ? err.message : err}`);
+    } finally {
+      tracking = false;
+    }
+  }, TRACK_FIXES_MS);
 
   // --- Progress output -----------------------------------------------------
   const counts: Record<ProcessOutcome | "failed", number> = {
@@ -231,17 +264,17 @@ async function main() {
   });
 
   agentWorker.on("completed", (job, result) => {
-    if (job.data.task === "preview") console.log(`Fix ${job.data.fixId} for project ${job.data.projectId}: ${result}`);
+    if (job.data.task !== "index") console.log(`Fix ${job.data.fixId} (${job.data.task}): ${result}`);
     else console.log(`Code knowledge for project ${job.data.projectId}: ${result}`);
   });
   agentWorker.on("failed", (job, err) => {
     if (!job) return;
     const maxAttempts = job.opts.attempts ?? 1;
     const final = err.name === "UnrecoverableError" || job.attemptsMade >= maxAttempts;
-    if (job.data.task === "preview") {
+    if (job.data.task !== "index") {
       const fixId = job.data.fixId;
-      console.error(`Fix ${fixId} failed (attempt ${job.attemptsMade}/${maxAttempts}): ${err.message}`);
-      if (final) markFixFailed(fixId, err.message).catch(() => {});
+      console.error(`Fix ${fixId} (${job.data.task}) failed (attempt ${job.attemptsMade}/${maxAttempts}): ${err.message}`);
+      if (final) (job.data.task === "preview" ? markFixFailed(fixId, err.message) : markApplyFailed(fixId, err.message)).catch(() => {});
       return;
     }
     console.error(`Code knowledge for project ${job.data.projectId} failed (attempt ${job.attemptsMade}/${maxAttempts}): ${err.message}`);
@@ -260,6 +293,7 @@ async function main() {
   aiWorker.on("error", onWorkerError);
   aiQueue.on("error", onWorkerError);
   agentWorker.on("error", onWorkerError);
+  agentQueue.on("error", onWorkerError);
 
   const STATS_EVERY_MS = 5000;
   const stats = setInterval(() => {
@@ -294,10 +328,11 @@ async function main() {
     console.log(`${signal} received, finishing current jobs...`);
     clearInterval(stats);
     clearInterval(sweeper);
+    clearInterval(tracker);
     const closing = Promise.all([eventsWorker.close(), logsWorker.close(), alertsWorker.close(), aiWorker.close(), agentWorker.close()]);
     await batcher.flush(); // write the partly filled batch so those jobs complete
     await closing;
-    await Promise.all([alertsQueue.close(), aiQueue.close()]);
+    await Promise.all([alertsQueue.close(), aiQueue.close(), agentQueue.close()]);
     connection.disconnect();
     await disconnectDB();
     process.exit(0);

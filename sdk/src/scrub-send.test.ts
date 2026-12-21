@@ -32,6 +32,7 @@ beforeAll(async () => {
     apiKey: "tw_scrub_test",
     endpoint: `http://127.0.0.1:${port}`,
     service: "api",
+    release: "api@2.0.0",
     captureConsole: false,
     propagateRequestId: false,
     exitOnFatalError: false,
@@ -60,6 +61,8 @@ describe("Node SDK sends scrubbed data", () => {
     const logs = JSON.parse(received.find((r) => r.path.startsWith("/api/v1/logs"))?.body ?? "{}");
     expect(logs.logs[0]).toMatchObject({
       message: "Receipt sent to [REDACTED:email]",
+      // Logs carry the release too: a release that never crashes is still seen running
+      release: "api@2.0.0",
       attributes: { token: "[REDACTED:token]", orderId: 991 },
     });
   });

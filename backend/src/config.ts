@@ -46,6 +46,9 @@ const EnvSchema = z.object({
   /** Encrypts stored secrets (GitHub tokens): 64 hex characters (32 random bytes).
    *  Without it, connecting a GitHub repo is off. Changing it makes stored tokens unreadable. */
   SECRETS_KEY: optionalText.pipe(z.string().regex(/^[0-9a-f]{64}$/i, "must be 64 hex characters (see .env.example)").optional()),
+  /** After a fix is merged: minutes a release with the fix must run without this crash before
+   *  "Fix confirmed in production" (and the issue is resolved) */
+  FIX_CONFIRM_MINUTES: z.coerce.number().positive().max(10080).default(30),
 });
 
 const parsed = EnvSchema.safeParse(process.env);

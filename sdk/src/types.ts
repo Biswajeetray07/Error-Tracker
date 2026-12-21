@@ -78,5 +78,7 @@ export interface LogLine {
   message: string;
   requestId?: string;
   service?: string;
+  /** Which release wrote it: tells Tracewise a release is running even when it never crashes */
+  release?: string;
   attributes?: Record<string, unknown>;
 }

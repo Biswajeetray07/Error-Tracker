@@ -1,6 +1,7 @@
 import { scrubLog } from "tracewise-sdk/scrub";
 import { LogEntryModel } from "../models/index.js";
 import type { LogsJobData } from "../jobs.js";
+import { noteReleases } from "./releases.js";
 
 function isOnlyDuplicateKeyErrors(err: unknown): boolean {
   if (typeof err !== "object" || err === null) return false;
@@ -32,6 +33,7 @@ export async function processLogs(jobId: string, data: LogsJobData): Promise<num
       projectId: data.projectId,
       requestId: log.requestId,
       service: log.service,
+      release: log.release,
       level: log.level,
       message: log.message,
       attributes: log.attributes,
@@ -41,13 +43,20 @@ export async function processLogs(jobId: string, data: LogsJobData): Promise<num
     };
   });
 
+  let stored: number;
   try {
     // ordered: false -> keep inserting after a duplicate instead of stopping.
     const inserted = await LogEntryModel.insertMany(docs, { ordered: false });
-    return inserted.length;
+    stored = inserted.length;
   } catch (err) {
     if (!isOnlyDuplicateKeyErrors(err)) throw err;
     const e = err as { insertedDocs?: unknown[]; result?: { insertedCount?: number } };
-    return e.insertedDocs?.length ?? e.result?.insertedCount ?? 0;
+    stored = e.insertedDocs?.length ?? e.result?.insertedCount ?? 0;
   }
+
+  // Which release is running (the fix agent checks this to confirm a fix in production)
+  await noteReleases(docs.map((d) => ({ projectId: data.projectId, release: d.release, at: receivedAt }))).catch((err: Error) =>
+    console.error(`Could not record releases: ${err.message}`),
+  );
+  return stored;
 }

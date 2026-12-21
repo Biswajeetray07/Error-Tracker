@@ -1,6 +1,6 @@
 import { Types } from "mongoose";
-import { config } from "../config.js";
-import { AlertModel, IssueModel, ProjectModel } from "../models/index.js";
+import { aiConfig, config } from "../config.js";
+import { AlertModel, FixModel, IssueModel, ProjectModel, type AlertReason } from "../models/index.js";
 import { buildWebhookBody, type AlertMessage } from "./format.js";
 
 const WEBHOOK_TIMEOUT_MS = 10_000;
@@ -21,6 +21,11 @@ export async function postWebhook(webhookUrl: string, message: AlertMessage): Pr
 
 export function issueUrl(projectId: string, issueId: string) {
   return `${config.DASHBOARD_URL.replace(/\/$/, "")}/projects/${projectId}/issues/${issueId}`;
+}
+
+/** The fix agent's card on the issue page (the dashboard scrolls to #fix). Nothing starts until the user clicks there. */
+export function fixUrl(projectId: string, issueId: string) {
+  return `${issueUrl(projectId, issueId)}#fix`;
 }
 
 export type DeliveryResult = "sent" | "skipped" | "already_done";
@@ -52,8 +57,18 @@ export async function deliverAlert(alertId: string): Promise<DeliveryResult> {
   }
 
   const resolution = issue.resolution as { note?: string } | null | undefined;
+  const reason = alert.reason as AlertReason;
+  let previousFix = reason === "regression" ? resolution?.note : undefined;
+  if (reason === "fix_failed") {
+    const fix = await FixModel.findOne({ issueId: issue._id, prNumber: { $exists: true } }, { prNumber: 1, prUrl: 1 })
+      .sort({ mergedAt: -1, createdAt: -1 })
+      .lean();
+    if (fix?.prNumber) previousFix = `Pull request #${fix.prNumber}${fix.prUrl ? ` (${fix.prUrl})` : ""}`;
+  }
+  // "Fix the error" link: only when the fix agent can actually run for this project
+  const agentReady = aiConfig.summaries && project.github?.check?.ok === true;
   const message: AlertMessage = {
-    reason: alert.reason as "new_issue" | "regression",
+    reason,
     projectId: project._id.toString(),
     projectName: project.name,
     issueId: issue._id.toString(),
@@ -64,8 +79,9 @@ export async function deliverAlert(alertId: string): Promise<DeliveryResult> {
     release: alert.release,
     service: alert.service,
     environment: alert.environment,
-    previousFix: alert.reason === "regression" ? resolution?.note : undefined,
+    previousFix,
     url: issueUrl(project._id.toString(), issue._id.toString()),
+    ...(agentReady ? { fixUrl: fixUrl(project._id.toString(), issue._id.toString()) } : {}),
   };
 
   alert.attempts += 1;

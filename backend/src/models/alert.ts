@@ -2,7 +2,9 @@ import { Schema, model, type InferSchemaType } from "mongoose";
 
 const ALERT_RETENTION_DAYS = 90;
 
-export const ALERT_REASONS = ["new_issue", "regression"] as const;
+/** fix_failed: the error came from a release that contains the fix agent's merged fix (12d-2) */
+export const ALERT_REASONS = ["new_issue", "regression", "fix_failed"] as const;
+export type AlertReason = (typeof ALERT_REASONS)[number];
 export const ALERT_STATUSES = ["pending", "sent", "skipped", "failed"] as const;
 
 /**

@@ -58,8 +58,10 @@ export const AGENT_QUEUE = "agent";
  * Fix-agent work (Phase 12).
  * "index"   = build the repo knowledge (12b)
  * "preview" = prepare a fix for an issue and show it, nothing written to GitHub (12c)
+ * "apply"   = commit the approved fix to a tracewise/ branch (12d)
+ * "watch"   = one look at the branch's GitHub Actions run; queues itself again while it runs (12d)
  */
-export type AgentJobData = { projectId: string; task: "index" } | { projectId: string; task: "preview"; fixId: string };
+export type AgentJobData = { projectId: string; task: "index" } | { projectId: string; task: "preview" | "apply" | "watch"; fixId: string };
 
 /** One retry after a minute (the build resumes: finished files are cached). */
 export const AGENT_JOB_OPTIONS = {

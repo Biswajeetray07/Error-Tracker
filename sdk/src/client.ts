@@ -194,6 +194,7 @@ function bufferLog(level: LogLevel, message: string, attributes?: Record<string,
     level,
     message,
     ...(state.service ? { service: state.service } : {}),
+    ...(state.release ? { release: state.release } : {}),
     ...(ctx ? { requestId: ctx.requestId } : {}),
     ...(attributes ? { attributes } : {}),
   });

@@ -3,6 +3,7 @@ import { scrubEvent } from "tracewise-sdk/scrub";
 import { AlertModel, EventModel, IssueModel } from "../models/index.js";
 import type { EventJobData } from "../jobs.js";
 import { computeFingerprint, type Fingerprint } from "./fingerprint.js";
+import { noteReleases } from "./releases.js";
 
 export type ProcessOutcome = "new_issue" | "grouped" | "regression" | "duplicate";
 export type ProcessResult = {
@@ -94,7 +95,13 @@ export async function processEvents(batch: EventJobData[]): Promise<ProcessResul
   for (let attempt = 1; ; attempt++) {
     try {
       // transaction() also retries by itself on write conflicts.
-      return await mongoose.connection.transaction((session) => writeBatch(items, session));
+      const results = await mongoose.connection.transaction((session) => writeBatch(items, session));
+      // Outside the transaction, and never fails the batch: if it threw, the
+      // retried batch would see its events as duplicates and lose their alerts.
+      await noteReleases(batch.map((b) => ({ projectId: b.projectId, release: b.event.release, at: new Date(b.receivedAt) }))).catch(
+        (e: Error) => console.error(`Could not record releases: ${e.message}`),
+      );
+      return results;
     } catch (err) {
       if (isDuplicateKeyError(err) && attempt < MAX_ATTEMPTS) continue;
       throw err;

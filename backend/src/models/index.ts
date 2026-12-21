@@ -6,3 +6,4 @@ export * from "./alert.js";
 export * from "./user.js";
 export * from "./code.js";
 export * from "./fix.js";
+export * from "./release.js";

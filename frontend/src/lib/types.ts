@@ -233,7 +233,38 @@ export interface EventContext {
 
 // --- Fix agent (Phase 12c) -------------------------------------------------------
 
-export type FixStatus = "preparing" | "ready" | "failed" | "cancelled" | "replaced";
+export type FixStatus =
+  | "preparing"
+  | "ready"
+  | "failed"
+  | "cancelled"
+  | "replaced"
+  // Apply (12d)
+  | "applying"
+  | "testing"
+  | "pr_ready"
+  | "not_fixed"
+  | "outdated"
+  | "needs_approval"
+  // After the pull request (12d-2)
+  | "merged"
+  | "closed"
+  | "confirmed"
+  | "regressed";
+
+/** One commit the agent pushed, and what GitHub Actions said */
+export interface FixRun {
+  attempt: number;
+  commit: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+  status: "waiting" | "running" | "passed" | "failed";
+  runUrl: string | null;
+  failedStep: string | null;
+  /** The failed step's output */
+  output: string | null;
+  changes: string[];
+}
 
 export interface DiffLine {
   kind: "context" | "add" | "del";
@@ -295,10 +326,31 @@ export interface Fix {
   /** Drafts the checks sent back to the model */
   rejected: { step: string; problems: string[] }[];
   failures: string[];
+  // Apply (12d)
+  appliedAt: string | null;
+  fixBranch: string | null;
+  baseCommit: string | null;
+  testAttempt: number | null;
+  runs: FixRun[];
+  prNumber: number | null;
+  prUrl: string | null;
+  // After the pull request (12d-2)
+  mergeCommit: string | null;
+  mergedAt: string | null;
+  closedAt: string | null;
+  /** Releases seen since the merge; contains = has the merge commit (null: GitHub doesn't know the release) */
+  releaseChecks: { release: string; contains: boolean | null; firstSeen: string | null }[];
+  productionRelease: string | null;
+  productionSeenAt: string | null;
+  confirmBy: string | null;
+  confirmedAt: string | null;
+  regressedRelease: string | null;
+  regressedAt: string | null;
+  trackedAt: string | null;
 }
 
 export interface FixResponse {
   fix: Fix | null;
   earlier: { id: string; attempt: number; status: FixStatus; requestedAt: string | null; hint: string | null; approach: string | null; failure: string | null }[];
-  agent: { ai: boolean; model: string | null; github: string | null; ready: boolean; knowledge: string | null };
+  agent: { ai: boolean; model: string | null; github: string | null; ready: boolean; knowledge: string | null; confirmMinutes: number };
 }

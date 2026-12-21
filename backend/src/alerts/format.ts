@@ -3,7 +3,7 @@
 // JSON (handy for custom integrations and for our tests).
 
 export type AlertMessage = {
-  reason: "new_issue" | "regression" | "test";
+  reason: "new_issue" | "regression" | "fix_failed" | "test";
   projectId: string;
   projectName: string;
   issueId?: string;
@@ -18,15 +18,20 @@ export type AlertMessage = {
   previousFix?: string | null;
   /** Link to the issue in the dashboard */
   url?: string;
+  /** Link to the AI fix agent on the issue page (only when the project's repo is connected and AI is on) */
+  fixUrl?: string;
 };
 
 const HEADLINES = {
   new_issue: "🔴 New issue",
   regression: "🔁 Regression: a resolved issue is happening again",
+  fix_failed: "⚠️ The fix did not work: this error happened in a release that contains the merged fix",
   test: "✅ Test alert from Tracewise",
 } as const;
 
-const COLORS = { new_issue: 0xe5484d, regression: 0xf5a623, test: 0x30a46c } as const;
+const COLORS = { new_issue: 0xe5484d, regression: 0xf5a623, fix_failed: 0xf5a623, test: 0x30a46c } as const;
+
+const FIX_LINK_TEXT = "Fix the error";
 
 function details(m: AlertMessage): [string, string][] {
   const rows: [string, string | null | undefined][] = [
@@ -36,7 +41,7 @@ function details(m: AlertMessage): [string, string][] {
     ["Environment", m.environment],
     ["Events so far", m.eventCount !== undefined ? String(m.eventCount) : undefined],
     ["First seen", m.firstSeen?.toISOString()],
-    ["Previous fix", m.previousFix],
+    [m.reason === "fix_failed" ? "Merged fix" : "Previous fix", m.previousFix],
   ];
   return rows.filter((r): r is [string, string] => Boolean(r[1]));
 }
@@ -49,7 +54,8 @@ function discord(m: AlertMessage) {
       {
         title: m.title.slice(0, 256),
         ...(m.url ? { url: m.url } : {}),
-        description: (m.culprit ?? "").slice(0, 4000) || undefined,
+        description:
+          [(m.culprit ?? "").slice(0, 3800), m.fixUrl ? `[${FIX_LINK_TEXT}](${m.fixUrl})` : ""].filter(Boolean).join("\n\n") || undefined,
         color: COLORS[m.reason],
         fields: details(m).map(([name, value]) => ({ name, value: value.slice(0, 1024), inline: true })),
         timestamp: new Date().toISOString(),
@@ -73,7 +79,9 @@ function slack(m: AlertMessage) {
         type: "section",
         text: {
           type: "mrkdwn",
-          text: `*${HEADLINES[m.reason]}*\n${linked}${m.culprit ? `\n\`${slackEscape(m.culprit)}\`` : ""}`,
+          text:
+            `*${HEADLINES[m.reason]}*\n${linked}${m.culprit ? `\n\`${slackEscape(m.culprit)}\`` : ""}` +
+            (m.fixUrl ? `\n<${m.fixUrl}|${FIX_LINK_TEXT}>` : ""),
         },
       },
       {
@@ -93,7 +101,14 @@ function slack(m: AlertMessage) {
 
 function generic(m: AlertMessage) {
   return {
-    type: m.reason === "new_issue" ? "issue.new" : m.reason === "regression" ? "issue.regression" : "test",
+    type:
+      m.reason === "new_issue"
+        ? "issue.new"
+        : m.reason === "regression"
+          ? "issue.regression"
+          : m.reason === "fix_failed"
+            ? "fix.failed"
+            : "test",
     project: { id: m.projectId, name: m.projectName },
     issue: m.issueId
       ? { id: m.issueId, title: m.title, culprit: m.culprit, eventCount: m.eventCount, firstSeen: m.firstSeen }
@@ -101,6 +116,7 @@ function generic(m: AlertMessage) {
     trigger: { release: m.release, service: m.service, environment: m.environment },
     previousFix: m.previousFix ?? null,
     url: m.url ?? null,
+    fixUrl: m.fixUrl ?? null,
   };
 }
 

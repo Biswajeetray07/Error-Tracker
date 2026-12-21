@@ -67,7 +67,8 @@ export function findRulesFile(entries: TreeEntry[], rootDir: string): TreeEntry 
 
 // --- GitHub calls -----------------------------------------------------------------------
 
-function fail(what: string, res: GitHubResponse): never {
+/** Throw the right error for a GitHub answer: permanent (token, permissions, not found) or worth retrying */
+export function githubFail(what: string, res: GitHubResponse): never {
   const message = githubMessage(res.data);
   const detail = `${what}: GitHub answered ${res.status}${message ? ` (${message})` : ""}`;
   // 401/403/404: token or settings wrong, retrying won't help. 429/5xx: try again later.
@@ -80,7 +81,7 @@ function fail(what: string, res: GitHubResponse): never {
 /** Latest commit id of a branch */
 export async function branchHead(token: string, repo: string, branch: string): Promise<string> {
   const res = await github(token, "GET", repoPath(repo, "branches", branch));
-  if (res.status !== 200) fail(`Reading branch '${branch}'`, res);
+  if (res.status !== 200) githubFail(`Reading branch '${branch}'`, res);
   const sha = (res.data as { commit?: { sha?: string } }).commit?.sha;
   if (!sha) throw new Error(`GitHub returned no commit for branch '${branch}'`);
   return sha;
@@ -89,7 +90,7 @@ export async function branchHead(token: string, repo: string, branch: string): P
 /** Every file in the repo at a commit (path, blob sha, size) */
 export async function repoTree(token: string, repo: string, commit: string): Promise<{ entries: TreeEntry[]; truncated: boolean }> {
   const res = await github(token, "GET", `${repoPath(repo, "git", "trees", commit)}?recursive=1`);
-  if (res.status !== 200) fail("Reading the file list", res);
+  if (res.status !== 200) githubFail("Reading the file list", res);
   const data = res.data as { tree?: TreeEntry[]; truncated?: boolean };
   return { entries: data.tree ?? [], truncated: Boolean(data.truncated) };
 }
@@ -97,7 +98,7 @@ export async function repoTree(token: string, repo: string, commit: string): Pro
 /** A file's text by its blob sha */
 export async function readBlob(token: string, repo: string, sha: string): Promise<string> {
   const res = await github(token, "GET", repoPath(repo, "git", "blobs", sha));
-  if (res.status !== 200) fail(`Reading file ${sha.slice(0, 7)}`, res);
+  if (res.status !== 200) githubFail(`Reading file ${sha.slice(0, 7)}`, res);
   const data = res.data as { content?: string; encoding?: string };
   if (data.encoding !== "base64" || typeof data.content !== "string") throw new Error(`Unexpected blob format from GitHub (${data.encoding})`);
   return Buffer.from(data.content, "base64").toString("utf8");

@@ -24,6 +24,7 @@ import { decryptSecret, encryptSecret } from "../github/secrets.js";
 import { agentJobId, aiJobId } from "../jobs.js";
 import { agentQueue, aiQueue } from "../queues.js";
 import { forgetKnowledge, loadCodeMap, markKnowledgeQueued } from "../agent/knowledge.js";
+import { deleteBranch } from "../agent/git-write.js";
 
 /**
  * Read/manage API for the dashboard. Every route needs a login session
@@ -572,6 +573,40 @@ function fixView(f: FixDoc) {
     warnings: f.warnings ?? [],
     rejected: f.rejected ?? [],
     failures: f.failures ?? [],
+    // Apply (12d)
+    appliedAt: f.appliedAt ?? null,
+    fixBranch: f.fixBranch ?? null,
+    baseCommit: f.baseCommit ?? null,
+    testAttempt: f.testAttempt ?? null,
+    runs: (f.runs ?? []).map((r) => ({
+      attempt: r.attempt ?? 1,
+      commit: r.commit ?? null,
+      startedAt: r.startedAt ?? null,
+      finishedAt: r.finishedAt ?? null,
+      status: r.status ?? "waiting",
+      runUrl: r.runUrl ?? null,
+      failedStep: r.failedStep ?? null,
+      output: r.output ?? null,
+      changes: r.changes ?? [],
+    })),
+    prNumber: f.prNumber ?? null,
+    prUrl: f.prUrl ?? null,
+    // After the PR (12d-2)
+    mergeCommit: f.mergeCommit ?? null,
+    mergedAt: f.mergedAt ?? null,
+    closedAt: f.closedAt ?? null,
+    releaseChecks: (f.releaseChecks ?? []).map((c) => ({
+      release: c.release ?? "",
+      contains: c.contains ?? null,
+      firstSeen: c.firstSeen ?? null,
+    })),
+    productionRelease: f.productionRelease ?? null,
+    productionSeenAt: f.productionSeenAt ?? null,
+    confirmBy: f.confirmBy ?? null,
+    confirmedAt: f.confirmedAt ?? null,
+    regressedRelease: f.regressedRelease ?? null,
+    regressedAt: f.regressedAt ?? null,
+    trackedAt: f.trackedAt ?? null,
   };
 }
 
@@ -608,6 +643,8 @@ projectRouter.get("/issues/:issueId/fix", async (req, res) => {
       github: project?.github ? project.github.repo : null,
       ready: project?.github?.check?.ok === true,
       knowledge: project?.codeIndex?.status ?? null,
+      /** Minutes a release with a merged fix must run without the crash (FIX_CONFIRM_MINUTES) */
+      confirmMinutes: config.FIX_CONFIRM_MINUTES,
     },
   });
 });
@@ -648,6 +685,10 @@ projectRouter.post("/issues/:issueId/fix", async (req, res) => {
     res.status(409).json({ error: "The agent is already preparing a fix for this issue" });
     return;
   }
+  if (await FixModel.exists({ issueId, status: { $in: ["applying", "testing"] } })) {
+    res.status(409).json({ error: "The agent is applying a fix for this issue: wait for the result or cancel it" });
+    return;
+  }
 
   const instead = body.data.another ? await FixModel.findOne({ issueId, status: "ready" }).sort({ createdAt: -1 }).select({ _id: 1 }).lean() : null;
   // The new attempt replaces the open one (a stale "preparing" one too)
@@ -675,6 +716,48 @@ projectRouter.post("/issues/:issueId/fix", async (req, res) => {
   res.status(202).json({ fix: fixView(fix.toObject() as unknown as FixDoc) });
 });
 
+const ApplySchema = z.object({ fixId: z.string().regex(/^[0-9a-f]{24}$/i) });
+
+// POST /projects/:projectId/issues/:issueId/fix/apply { fixId } -> "Apply fix": branch + commit + GitHub Actions + pull request.
+// The first step that writes to GitHub; the user approved exactly the preview `fixId`.
+projectRouter.post("/issues/:issueId/fix/apply", async (req, res) => {
+  const issueId = req.params["issueId"] ?? "";
+  const body = ApplySchema.safeParse(req.body ?? {});
+  if (!body.success || !(await issueInProject(issueId, req.projectId!))) {
+    res.status(404).json({ error: "Fix not found" });
+    return;
+  }
+  if (!aiConfig.summaries) {
+    res.status(400).json({ error: "AI is off: set LLM_API_KEY and LLM_MODEL in backend/.env, then restart the API and worker" });
+    return;
+  }
+  const project = await ProjectModel.findById(req.projectId).lean();
+  if (project?.github?.check?.ok !== true) {
+    res.status(400).json({ error: "The GitHub connection check isn't passing: open Settings and run it again" });
+    return;
+  }
+  const latest = await FixModel.findOne({ issueId }).sort({ createdAt: -1 }).select({ _id: 1 }).lean();
+  const fix = await FixModel.findOneAndUpdate(
+    { _id: body.data.fixId, issueId, status: "ready" },
+    { $set: { status: "applying", appliedAt: new Date(), progress: "Waiting for the worker" } },
+    { returnDocument: "after" },
+  ).lean<FixDoc>();
+  if (!fix || latest?._id.toString() !== body.data.fixId) {
+    if (fix) await FixModel.updateOne({ _id: fix._id }, { $set: { status: "ready" }, $unset: { progress: 1, appliedAt: 1 } });
+    res.status(409).json({ error: "This preview is no longer open: reload the page" });
+    return;
+  }
+  try {
+    await agentQueue.get().add("apply", { projectId: req.projectId!, task: "apply", fixId: body.data.fixId }, { jobId: agentJobId(req.projectId!, "apply") });
+  } catch (err) {
+    console.error(`Could not queue the apply: ${err instanceof Error ? err.message : err}`);
+    await FixModel.updateOne({ _id: fix._id, status: "applying" }, { $set: { status: "ready" }, $unset: { progress: 1, appliedAt: 1 } });
+    res.status(503).json({ error: "Can't reach Redis: is it running in WSL? Then try again." });
+    return;
+  }
+  res.status(202).json({ fix: fixView(fix) });
+});
+
 // POST /projects/:projectId/issues/:issueId/fix/cancel -> stop or dismiss the open fix
 projectRouter.post("/issues/:issueId/fix/cancel", async (req, res) => {
   const issueId = req.params["issueId"] ?? "";
@@ -683,13 +766,24 @@ projectRouter.post("/issues/:issueId/fix/cancel", async (req, res) => {
     return;
   }
   const fix = await FixModel.findOneAndUpdate(
-    { issueId, status: { $in: ["preparing", "ready"] } },
+    { issueId, status: { $in: ["preparing", "ready", "applying", "testing"] } },
     { $set: { status: "cancelled" }, $unset: { progress: 1 } },
     { sort: { createdAt: -1 }, returnDocument: "after" },
   ).lean<FixDoc>();
   if (!fix) {
     res.status(409).json({ error: "No fix is open for this issue" });
     return;
+  }
+  // Cancelled while testing: delete the agent's branch (no pull request was opened yet).
+  // If this fails, the worker deletes it when it next looks at the fix.
+  if (fix.fixBranch && config.SECRETS_KEY) {
+    const project = await ProjectModel.findById(req.projectId).lean();
+    const token = await storedGitHubToken(req.projectId!, config.SECRETS_KEY);
+    if (project?.github && token) {
+      await deleteBranch(token, project.github.repo, fix.fixBranch).catch((err: unknown) => {
+        console.error(`Could not delete ${fix.fixBranch}: ${err instanceof Error ? err.message : err}`);
+      });
+    }
   }
   res.json({ fix: fixView(fix) });
 });

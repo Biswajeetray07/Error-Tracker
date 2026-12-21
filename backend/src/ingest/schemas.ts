@@ -67,6 +67,7 @@ export const LogSchema = z.object({
   message: text(8000),
   requestId: text(128).optional(),
   service: text(128).optional(),
+  release: text(128).optional(),
   attributes: z.record(z.string(), z.unknown()).optional(),
 });
 
