@@ -21,6 +21,7 @@
     "ai:index": "tsx scripts/ai-index.ts",
     "agent:index": "tsx scripts/agent-index.ts",
     "test:knowledge": "tsx scripts/test-knowledge.ts",
+    "test:preview": "tsx scripts/test-preview.ts",
     "set:webhook": "tsx scripts/set-webhook.ts",
     "claim:demo": "tsx scripts/claim-demo.ts"
   },

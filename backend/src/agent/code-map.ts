@@ -281,6 +281,56 @@ export function parseSource(path: string, text: string): ParsedFile {
   return { symbols, imports, exports, reexports, refs };
 }
 
+/** Last line of the import statements at the top of a file (0 if none) */
+export function importBlockEnd(path: string, text: string): number {
+  const sf = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, scriptKind(path));
+  let end = 0;
+  for (const statement of sf.statements) {
+    if (!ts.isImportDeclaration(statement)) break;
+    end = sf.getLineAndCharacterOfPosition(statement.getEnd()).line + 1;
+  }
+  return end;
+}
+
+/** First line of the comment block directly above `line` (or `line` itself) */
+export function commentStart(text: string, line: number): number {
+  const lines = text.split("\n");
+  let start = line;
+  while (start > 1 && /^\s*(\/\/|\/\*|\*)/.test(lines[start - 2] ?? "")) start--;
+  return start;
+}
+
+/** Syntax errors (not type errors: those are found by the repo's typecheck in GitHub Actions) */
+export function syntaxErrors(path: string, text: string): string[] {
+  const result = ts.transpileModule(text, {
+    fileName: path,
+    reportDiagnostics: true,
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.Preserve },
+  });
+  const sf = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, false, scriptKind(path));
+  return (result.diagnostics ?? [])
+    .filter((d) => d.file && d.start !== undefined)
+    .map((d) => `line ${sf.getLineAndCharacterOfPosition(d.start!).line + 1}: ${ts.flattenDiagnosticMessageText(d.messageText, " ")}`);
+}
+
+/**
+ * Lines of it(...) / test(...) calls at the top level of a file but indented,
+ * as if inside a describe block: a test appended after the block's closing "});"
+ */
+export function strayTests(path: string, text: string): number[] {
+  const sf = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, scriptKind(path));
+  const lines: number[] = [];
+  for (const statement of sf.statements) {
+    if (!ts.isExpressionStatement(statement) || !ts.isCallExpression(statement.expression)) continue;
+    const callee = statement.expression.expression; // it(...), it.each(...)(...) is not handled
+    const name = ts.isIdentifier(callee) ? callee.text : ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.expression) ? callee.expression.text : "";
+    if (name !== "it" && name !== "test") continue;
+    const { line, character } = sf.getLineAndCharacterOfPosition(statement.getStart(sf));
+    if (character > 0) lines.push(line + 1);
+  }
+  return lines;
+}
+
 // --- Test files -----------------------------------------------------------------------
 
 export function isTestFile(path: string): boolean {
@@ -379,6 +429,19 @@ export class CodeMap {
       return target ? this.resolveExport(target, n.imported, depth + 1) : null;
     }
     return null;
+  }
+
+  /** Repo file for a stack-frame path: "src/x.ts", "./src/x.ts" or "/app/src/x.ts" -> "src/x.ts" (null if none) */
+  fileForFramePath(framePath: string): string | null {
+    const clean = framePath.replace(/\\/g, "/").replace(/^file:\/\//, "").replace(/^webpack:\/\/\/?/, "").replace(/[?#].*$/, "");
+    const relative = clean.replace(/^\.\//, "");
+    if (this.files.has(relative)) return relative;
+    // An absolute path: the longest repo path it ends with
+    let best: string | null = null;
+    for (const path of this.files.keys()) {
+      if (clean.endsWith(`/${path}`) && (!best || path.length > best.length)) best = path;
+    }
+    return best;
   }
 
   symbol(ref: SymbolRef): CodeSymbol | undefined {

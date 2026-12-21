@@ -54,8 +54,12 @@ export function eventJobId(projectId: string, eventId: string) {
 
 export const AGENT_QUEUE = "agent";
 
-/** Fix-agent work (Phase 12). "index" = build the repo knowledge (12b). */
-export type AgentJobData = { projectId: string; task: "index" };
+/**
+ * Fix-agent work (Phase 12).
+ * "index"   = build the repo knowledge (12b)
+ * "preview" = prepare a fix for an issue and show it, nothing written to GitHub (12c)
+ */
+export type AgentJobData = { projectId: string; task: "index" } | { projectId: string; task: "preview"; fixId: string };
 
 /** One retry after a minute (the build resumes: finished files are cached). */
 export const AGENT_JOB_OPTIONS = {

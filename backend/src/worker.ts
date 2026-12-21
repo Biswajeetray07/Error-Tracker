@@ -3,7 +3,7 @@
 //   logs   -> stored in MongoDB
 //   alerts -> sent to the project's Discord / Slack webhook
 //   ai     -> AI root-cause analysis of new issues
-//   agent  -> fix agent work: building a connected repo's knowledge (Phase 12b)
+//   agent  -> fix agent work: building a connected repo's knowledge (12b), preparing fix previews (12c)
 // Run it next to the API: npm run worker
 //
 // You can run several workers at once (more terminals / containers); the
@@ -13,6 +13,7 @@ import { Redis } from "ioredis";
 import { analyzeIssue, markAiFailed, markAiPending } from "./ai/analyze.js";
 import { PermanentAiError } from "./ai/errors.js";
 import { buildKnowledge, markKnowledgeFailed } from "./agent/knowledge.js";
+import { markFixFailed, prepareFix } from "./agent/preview.js";
 import { aiConfig, config } from "./config.js";
 import { assertReplicaSet, connectDB, disconnectDB } from "./db.js";
 import {
@@ -123,6 +124,10 @@ async function main() {
     AGENT_QUEUE,
     async (job) => {
       try {
+        if (job.data.task === "preview") {
+          const fixId = job.data.fixId;
+          return await prepareFix(fixId, (line) => console.log(`Fix ${fixId}: ${line}`));
+        }
         const r = await buildKnowledge(job.data.projectId);
         return (
           `${r.files} files (${r.testFiles} tests), ${r.symbols} symbols, ${r.summaries} summaries, ${r.chunks} searchable; ` +
@@ -226,12 +231,19 @@ async function main() {
   });
 
   agentWorker.on("completed", (job, result) => {
-    console.log(`Code knowledge for project ${job.data.projectId}: ${result}`);
+    if (job.data.task === "preview") console.log(`Fix ${job.data.fixId} for project ${job.data.projectId}: ${result}`);
+    else console.log(`Code knowledge for project ${job.data.projectId}: ${result}`);
   });
   agentWorker.on("failed", (job, err) => {
     if (!job) return;
     const maxAttempts = job.opts.attempts ?? 1;
     const final = err.name === "UnrecoverableError" || job.attemptsMade >= maxAttempts;
+    if (job.data.task === "preview") {
+      const fixId = job.data.fixId;
+      console.error(`Fix ${fixId} failed (attempt ${job.attemptsMade}/${maxAttempts}): ${err.message}`);
+      if (final) markFixFailed(fixId, err.message).catch(() => {});
+      return;
+    }
     console.error(`Code knowledge for project ${job.data.projectId} failed (attempt ${job.attemptsMade}/${maxAttempts}): ${err.message}`);
     if (final) markKnowledgeFailed(job.data.projectId, err.message).catch(() => {});
   });

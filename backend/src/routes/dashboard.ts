@@ -6,11 +6,13 @@ import {
   AlertModel,
   CodeFileModel,
   EventModel,
+  FixModel,
   ISSUE_STATUSES,
   IssueModel,
   ProjectModel,
   generateApiKey,
   type CodeFileDoc,
+  type Fix,
 } from "../models/index.js";
 import { formatIssues } from "../ingest/schemas.js";
 import { getEventContext } from "../services/event-context.js";
@@ -528,6 +530,168 @@ projectRouter.post("/issues/:issueId/ai", async (req, res) => {
   await markAiPending(issueId);
   await aiQueue.get().add("analyze", { issueId, reason: "regenerate" }, { jobId: aiJobId(issueId, "regenerate") });
   res.status(202).json({ ok: true });
+});
+
+// --- Fix agent: preview (Phase 12c) ---------------------------------------------------
+// Nothing here writes to GitHub: the agent prepares a fix in memory and the
+// dashboard shows it. Apply (12d) is a separate, explicit step.
+
+/** A fix that has been "preparing" this long is assumed dead (worker stopped) */
+const FIX_STALE_MS = 15 * 60_000;
+
+type FixDoc = Fix & { _id: { toString(): string }; createdAt?: Date };
+
+function fixView(f: FixDoc) {
+  return {
+    id: f._id.toString(),
+    status: f.status,
+    progress: f.progress ?? null,
+    attempt: f.attempt ?? 1,
+    hint: f.hint ?? null,
+    requestedAt: f.requestedAt ?? f.createdAt ?? null,
+    preparedAt: f.preparedAt ?? null,
+    model: f.model ?? null,
+    branch: f.branch ?? null,
+    commit: f.commit ?? null,
+    release: f.release ?? null,
+    crash: f.crash?.path ? { path: f.crash.path, line: f.crash.line ?? 0, symbol: f.crash.symbol ?? null } : null,
+    plan: f.plan ?? null,
+    why: f.why ?? [],
+    risks: f.risks ?? [],
+    // The diff only: the whole file texts stay on the server
+    files: (f.files ?? []).map((file) => ({
+      path: file.path,
+      isTest: Boolean(file.isTest),
+      created: Boolean(file.created),
+      added: file.added ?? 0,
+      removed: file.removed ?? 0,
+      hunks: file.hunks ?? [],
+    })),
+    safety: f.safety ?? [],
+    impact: f.impact ?? [],
+    warnings: f.warnings ?? [],
+    rejected: f.rejected ?? [],
+    failures: f.failures ?? [],
+  };
+}
+
+async function issueInProject(issueId: string, projectId: string) {
+  return isObjectId(issueId) && Boolean(await IssueModel.exists({ _id: issueId, projectId }));
+}
+
+// GET /projects/:projectId/issues/:issueId/fix -> latest fix attempt, earlier ones, and whether the agent can run
+projectRouter.get("/issues/:issueId/fix", async (req, res) => {
+  const issueId = req.params["issueId"] ?? "";
+  if (!(await issueInProject(issueId, req.projectId!))) {
+    res.status(404).json({ error: "Issue not found" });
+    return;
+  }
+  const [fixes, project] = await Promise.all([
+    FixModel.find({ issueId }).sort({ createdAt: -1 }).limit(6).lean<FixDoc[]>(),
+    ProjectModel.findById(req.projectId).lean(),
+  ]);
+  const [latest, ...earlier] = fixes;
+  res.json({
+    fix: latest ? fixView(latest) : null,
+    earlier: earlier.map((f) => ({
+      id: f._id.toString(),
+      attempt: f.attempt ?? 1,
+      status: f.status,
+      requestedAt: f.requestedAt ?? f.createdAt ?? null,
+      hint: f.hint ?? null,
+      approach: (f.plan as { approach?: string } | undefined)?.approach ?? null,
+      failure: f.failures?.[0] ?? null,
+    })),
+    agent: {
+      ai: aiConfig.summaries,
+      model: aiConfig.summaries ? aiConfig.agentModel : null,
+      github: project?.github ? project.github.repo : null,
+      ready: project?.github?.check?.ok === true,
+      knowledge: project?.codeIndex?.status ?? null,
+    },
+  });
+});
+
+const FixRequestSchema = z.object({
+  hint: z.string().trim().max(1000).optional(),
+  /** "Try another way": a different approach than the open preview */
+  another: z.boolean().optional(),
+});
+
+// POST /projects/:projectId/issues/:issueId/fix { hint? } -> "Fix the error" / "Try another way"
+projectRouter.post("/issues/:issueId/fix", async (req, res) => {
+  const issueId = req.params["issueId"] ?? "";
+  const body = FixRequestSchema.safeParse(req.body ?? {});
+  if (!body.success) {
+    res.status(400).json({ error: "The note can be at most 1000 characters" });
+    return;
+  }
+  if (!(await issueInProject(issueId, req.projectId!))) {
+    res.status(404).json({ error: "Issue not found" });
+    return;
+  }
+  if (!aiConfig.summaries) {
+    res.status(400).json({ error: "AI is off: set LLM_API_KEY and LLM_MODEL in backend/.env, then restart the API and worker" });
+    return;
+  }
+  const project = await ProjectModel.findById(req.projectId).lean();
+  if (!project?.github) {
+    res.status(400).json({ error: "Connect a GitHub repository first (Settings)" });
+    return;
+  }
+  if (project.github.check?.ok !== true) {
+    res.status(400).json({ error: "The GitHub connection check isn't passing: open Settings and run it again" });
+    return;
+  }
+  const busy = await FixModel.findOne({ issueId, status: "preparing" }).sort({ createdAt: -1 }).lean();
+  if (busy && Date.now() - new Date(busy.requestedAt ?? 0).getTime() < FIX_STALE_MS) {
+    res.status(409).json({ error: "The agent is already preparing a fix for this issue" });
+    return;
+  }
+
+  const instead = body.data.another ? await FixModel.findOne({ issueId, status: "ready" }).sort({ createdAt: -1 }).select({ _id: 1 }).lean() : null;
+  // The new attempt replaces the open one (a stale "preparing" one too)
+  await FixModel.updateMany({ issueId, status: { $in: ["preparing", "ready"] } }, { $set: { status: "replaced" }, $unset: { progress: 1 } });
+  const attempt = (await FixModel.countDocuments({ issueId })) + 1;
+  const hint = body.data.hint || undefined;
+  const fix = await FixModel.create({
+    projectId: req.projectId,
+    issueId,
+    status: "preparing",
+    progress: "Waiting for the worker",
+    attempt,
+    hint,
+    instead: instead?._id,
+  });
+  const fixId = fix._id.toString();
+  try {
+    await agentQueue.get().add("preview", { projectId: req.projectId!, task: "preview", fixId }, { jobId: agentJobId(req.projectId!, "preview") });
+  } catch (err) {
+    console.error(`Could not queue the fix: ${err instanceof Error ? err.message : err}`);
+    await FixModel.deleteOne({ _id: fix._id });
+    res.status(503).json({ error: "Can't reach Redis: is it running in WSL? Then try again." });
+    return;
+  }
+  res.status(202).json({ fix: fixView(fix.toObject() as unknown as FixDoc) });
+});
+
+// POST /projects/:projectId/issues/:issueId/fix/cancel -> stop or dismiss the open fix
+projectRouter.post("/issues/:issueId/fix/cancel", async (req, res) => {
+  const issueId = req.params["issueId"] ?? "";
+  if (!(await issueInProject(issueId, req.projectId!))) {
+    res.status(404).json({ error: "Issue not found" });
+    return;
+  }
+  const fix = await FixModel.findOneAndUpdate(
+    { issueId, status: { $in: ["preparing", "ready"] } },
+    { $set: { status: "cancelled" }, $unset: { progress: 1 } },
+    { sort: { createdAt: -1 }, returnDocument: "after" },
+  ).lean<FixDoc>();
+  if (!fix) {
+    res.status(409).json({ error: "No fix is open for this issue" });
+    return;
+  }
+  res.json({ fix: fixView(fix) });
 });
 
 const PageQuery = z.object({

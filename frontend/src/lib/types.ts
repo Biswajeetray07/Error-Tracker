@@ -230,3 +230,75 @@ export interface EventContext {
   requestLogs: LogLine[];
   recentLogs: LogLine[];
 }
+
+// --- Fix agent (Phase 12c) -------------------------------------------------------
+
+export type FixStatus = "preparing" | "ready" | "failed" | "cancelled" | "replaced";
+
+export interface DiffLine {
+  kind: "context" | "add" | "del";
+  text: string;
+  oldLine?: number;
+  newLine?: number;
+}
+
+export interface DiffHunk {
+  oldStart: number;
+  oldLines: number;
+  newStart: number;
+  newLines: number;
+  lines: DiffLine[];
+}
+
+export interface FixFile {
+  path: string;
+  isTest: boolean;
+  created: boolean;
+  added: number;
+  removed: number;
+  hunks: DiffHunk[];
+}
+
+export interface FixPlan {
+  cause: string;
+  approach: string;
+  changes: { file: string; symbol: string; change: string }[];
+  callers: { file: string; symbol: string; effect: string }[];
+  behaviourChange: string;
+  test: { file: string; name: string; checks: string };
+  risks: string[];
+  why: { text: string; sources: string[] }[];
+}
+
+export interface Fix {
+  id: string;
+  status: FixStatus;
+  progress: string | null;
+  attempt: number;
+  hint: string | null;
+  requestedAt: string | null;
+  preparedAt: string | null;
+  model: string | null;
+  branch: string | null;
+  commit: string | null;
+  release: string | null;
+  crash: { path: string; line: number; symbol: string | null } | null;
+  plan: FixPlan | null;
+  /** Reasons for the fix, citing the AI analysis sources */
+  why: { text: string; sources: string[] }[];
+  risks: string[];
+  files: FixFile[];
+  safety: { name: string; ok: boolean; detail: string }[];
+  /** Who uses each changed function, and what changes for them */
+  impact: { symbol: string; path: string; from: string; line: number; kind: string; isTest: boolean; effect: string }[];
+  warnings: string[];
+  /** Drafts the checks sent back to the model */
+  rejected: { step: string; problems: string[] }[];
+  failures: string[];
+}
+
+export interface FixResponse {
+  fix: Fix | null;
+  earlier: { id: string; attempt: number; status: FixStatus; requestedAt: string | null; hint: string | null; approach: string | null; failure: string | null }[];
+  agent: { ai: boolean; model: string | null; github: string | null; ready: boolean; knowledge: string | null };
+}

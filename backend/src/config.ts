@@ -41,6 +41,8 @@ const EnvSchema = z.object({
   // --- AI fix agent (Phase 12) ---
   /** Voyage model for code search: exact id from Voyage's model list (docs.voyageai.com) */
   CODE_EMBEDDING_MODEL: z.string().default("voyage-code-4"),
+  /** Model for the fix agent (plan + patch), same provider as LLM_MODEL. Empty = LLM_MODEL. */
+  AGENT_MODEL: optionalText,
   /** Encrypts stored secrets (GitHub tokens): 64 hex characters (32 random bytes).
    *  Without it, connecting a GitHub repo is off. Changing it makes stored tokens unreadable. */
   SECRETS_KEY: optionalText.pipe(z.string().regex(/^[0-9a-f]{64}$/i, "must be 64 hex characters (see .env.example)").optional()),
@@ -62,5 +64,7 @@ export const aiConfig = {
   summaries: Boolean(config.LLM_API_KEY && config.LLM_MODEL),
   /** Similar-issue search (needs VOYAGE_API_KEY) */
   embeddings: Boolean(config.VOYAGE_API_KEY),
+  /** Model the fix agent uses */
+  agentModel: config.AGENT_MODEL ?? config.LLM_MODEL,
   logPrompts: config.AI_LOG_PROMPTS ? config.AI_LOG_PROMPTS === "true" : config.NODE_ENV === "development",
 };

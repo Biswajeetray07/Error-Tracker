@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 import { AiPanel } from "../components/AiPanel";
 import { Breadcrumbs } from "../components/Breadcrumbs";
+import { FixPanel } from "../components/FixPanel";
 import { RequestLogs } from "../components/RequestLogs";
 import { ResolveDialog } from "../components/ResolveDialog";
 import { StackTrace } from "../components/StackTrace";
@@ -125,6 +126,7 @@ export function IssueDetailPage() {
       )}
 
       <AiPanel key={issue._id} projectId={project.id} issue={issue} aiConfig={current.aiConfig} now={now} onReload={detail.reload} />
+      <FixPanel key={`fix-${issue._id}`} projectId={project.id} issue={issue} now={now} />
 
       <div className="grid gap-5 lg:grid-cols-[1fr_18rem]">
         {/* --- The selected occurrence ---------------------------------------- */}

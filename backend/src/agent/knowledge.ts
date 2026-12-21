@@ -14,6 +14,7 @@ import { scrubText } from "tracewise-sdk/scrub";
 import { voyageEmbed } from "../ai/embeddings.js";
 import { PermanentAiError } from "../ai/errors.js";
 import { chat } from "../ai/llm.js";
+import { sleep, withRetry } from "../ai/retry.js";
 import { aiConfig, config } from "../config.js";
 import { decryptSecret } from "../github/secrets.js";
 import { CodeChunkModel, CodeFileModel, ProjectModel, type CodeFileDoc } from "../models/index.js";
@@ -24,7 +25,6 @@ import { branchHead, findRulesFile, pickCodeFiles, readBlob, readRulesFile, repo
 /** Atlas Vector Search index on codechunks.embedding (created by `npm run agent:index`) */
 export const CODE_VECTOR_INDEX = "code_embedding";
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 // Voyage's free tier: 3 requests and 10K tokens per minute. Batches of about
@@ -49,20 +49,6 @@ export interface BuildResult {
   embedded: number;
   rulesFound: boolean;
   warnings: string[];
-}
-
-/** Retry a call to a free-tier API: rate limits (429) and timeouts usually pass after a short wait. */
-async function withRetry<T>(fn: () => Promise<T>, onWait: (seconds: number) => Promise<unknown>, waits = [20, 40, 60]): Promise<T> {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      return await fn();
-    } catch (err) {
-      const wait = waits[attempt];
-      if (err instanceof PermanentAiError || wait === undefined) throw err;
-      await onWait(wait);
-      await sleep(wait * 1000);
-    }
-  }
 }
 
 /** Run `fn` on every item, at most `limit` at a time */
