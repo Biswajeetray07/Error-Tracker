@@ -176,6 +176,15 @@ async function main() {
     t.check("Old SDK key -> 401", 401, await sdkSend("/api/v1/events", apiKey, bugEvent("coupon")));
     t.check("New SDK key -> 202", 202, await sdkSend("/api/v1/events", newKey, bugEvent("coupon")));
 
+    // --- Delete the project (owner only, after typing its name) -------------------------
+    await new Promise((r) => setTimeout(r, 1500)); // let the last event be stored first
+    t.check("B: delete A's project -> 404", 404, (await b.request("DELETE", base, { confirm: "Shop (prod)" })).status);
+    t.check("Delete with the wrong name -> 400", 400, (await a.request("DELETE", base, { confirm: "Shop" })).status);
+    t.check("Delete with the project's name -> 200", 200, (await a.request("DELETE", base, { confirm: "Shop (prod)" })).status);
+    t.check("Deleted project -> 404", 404, (await a.get(base)).status);
+    t.check("Its events are gone", 0, await EventModel.countDocuments({ projectId }));
+    t.check("Its key -> 401", 401, await sdkSend("/api/v1/events", newKey, bugEvent("coupon")));
+
     // --- Brute-force protection --------------------------------------------------------
     let last = 0;
     for (let i = 0; i < 11; i++) {

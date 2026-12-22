@@ -27,6 +27,7 @@ import { api, toApiError, type ApiError } from "../lib/api";
 import { dateTime, plural, serviceColor, timeAgo } from "../lib/format";
 import { useProject } from "../lib/project-outlet";
 import type { EventContext, EventListItem, IssueDetailResponse, TrackedEvent } from "../lib/types";
+import { useLiveUpdates, type LiveConnection } from "../lib/live";
 import { useEventsPerDay } from "../lib/stats";
 import { useApi, useNow } from "../lib/useApi";
 import { cn } from "../lib/utils";
@@ -40,7 +41,7 @@ type Tab = (typeof TABS)[number];
 const isTab = (v: string | null): v is Tab => !!v && (TABS as readonly string[]).includes(v);
 
 export function IssueDetailPage() {
-  const { project } = useProject();
+  const { project, live } = useProject();
   const { issueId = "" } = useParams();
   const [params, setParams] = useSearchParams();
   const now = useNow();
@@ -68,6 +69,17 @@ export function IssueDetailPage() {
 
   const [resolving, setResolving] = useState(false);
   const [actionError, setActionError] = useState<ApiError | null>(null);
+
+  // Live: this issue got a new event or its AI analysis finished -> load it again
+  // (the events list too, when open). The fix card listens for its own steps.
+  const reloadDetail = detail.reload;
+  const reloadEvents = events.reload;
+  useLiveUpdates(live, (issues) => {
+    const mine = issues.find((i) => i.id === issueId);
+    if (!mine || (mine.kinds.length === 1 && mine.kinds[0] === "fix")) return;
+    reloadDetail();
+    if (tab === "events" && mine.kinds.includes("event")) reloadEvents();
+  });
 
   if (detail.error?.status === 404) {
     return (
@@ -204,7 +216,7 @@ export function IssueDetailPage() {
               { label: "Environments", icon: Globe, value: badges(issue.environments) },
             ]}
           />
-          <IssueChart projectId={project.id} issueId={issue._id} />
+          <IssueChart projectId={project.id} issueId={issue._id} live={live} />
         </div>
 
         <TabBar
@@ -379,8 +391,11 @@ function IssueTitle({ title, status }: { title: string; status: string }) {
 }
 
 /** This issue's errors per day (14 days), small */
-function IssueChart({ projectId, issueId }: { projectId: string; issueId: string }) {
+function IssueChart({ projectId, issueId, live }: { projectId: string; issueId: string; live: LiveConnection }) {
   const stats = useEventsPerDay(projectId, issueId);
+  useLiveUpdates(live, (issues) => {
+    if (issues.some((i) => i.id === issueId && i.kinds.includes("event"))) stats.reload();
+  });
   return (
     <div className="rounded-2xl border border-border bg-card px-5 py-4">
       <div className="flex items-baseline justify-between">

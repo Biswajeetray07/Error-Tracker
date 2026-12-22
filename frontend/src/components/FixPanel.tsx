@@ -5,6 +5,8 @@ import { api, toApiError, type ApiError } from "../lib/api";
 import { dateTime, plural, timeAgo } from "../lib/format";
 import { inputClass } from "../lib/styles";
 import type { AiSource, Fix, FixFile, FixResponse, FixRun, Issue } from "../lib/types";
+import { useLiveUpdates } from "../lib/live";
+import { useProject } from "../lib/project-outlet";
 import { useApi } from "../lib/useApi";
 import { cn } from "../lib/utils";
 import { Badge, Button, Card, Disclosure, ErrorBox, LearnMore, Loading, Notice, Subsection, Working, type StepState } from "./ui";
@@ -141,6 +143,11 @@ function Progress({ states }: { states: StepState[] }) {
 export function FixPanel({ projectId, issue, now }: Props) {
   const base = `/api/dashboard/projects/${projectId}/issues/${issue._id}/fix`;
   const { data, error: loadError, reload } = useApi<FixResponse>(base);
+  // Live: the worker finished a step of this issue's fix (preview ready, tests, pull request, failed)
+  const { live } = useProject();
+  useLiveUpdates(live, (issues) => {
+    if (issues.some((i) => i.id === issue._id && i.kinds.includes("fix"))) reload();
+  });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
   const [hintOpen, setHintOpen] = useState(false);

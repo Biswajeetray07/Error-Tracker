@@ -3,6 +3,8 @@ import { api, type ApiError, toApiError } from "./api";
 
 interface Result<T> {
   key: string;
+  /** The path `data` was loaded from */
+  path?: string;
   data?: T;
   error?: ApiError;
 }
@@ -24,10 +26,10 @@ export function useApi<T>(path: string | null) {
     const controller = new AbortController();
     const thisKey = `${version}|${path}`;
     api<T>(path, { signal: controller.signal }).then(
-      (data) => setResult({ key: thisKey, data }),
+      (data) => setResult({ key: thisKey, path, data }),
       (err: unknown) => {
         if (controller.signal.aborted) return; // the page moved on: ignore
-        setResult((prev) => ({ key: thisKey, data: prev.data, error: toApiError(err) }));
+        setResult((prev) => ({ key: thisKey, path: prev.path, data: prev.data, error: toApiError(err) }));
       },
     );
     return () => controller.abort();
@@ -39,6 +41,8 @@ export function useApi<T>(path: string | null) {
     data: result.data,
     error: result.key === key ? result.error : undefined,
     loading: path !== null && result.key !== key,
+    /** Loading a different path (another page or filter), not a reload of the same one (e.g. a live update) */
+    changing: path !== null && result.key !== key && result.path !== path,
     reload,
   };
 }

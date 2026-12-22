@@ -1,5 +1,5 @@
 import { ChevronsUpDown, LayoutGrid, Plus } from "lucide-react";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useNavigate } from "react-router";
 import type { ProjectSummary } from "../lib/types";
 import { useApi } from "../lib/useApi";
@@ -49,6 +49,12 @@ export function ProjectSwitcher({ projectId }: { projectId: string | undefined }
   useEffect(() => {
     if (projectId && data && !current) reload();
   }, [projectId, data, current, reload]);
+  // Back from a project to the list (e.g. after deleting it): load the list again
+  const lastProjectId = useRef(projectId);
+  useEffect(() => {
+    if (lastProjectId.current && !projectId) reload();
+    lastProjectId.current = projectId;
+  }, [projectId, reload]);
 
   return (
     <Menu

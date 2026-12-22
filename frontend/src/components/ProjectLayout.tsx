@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import { Link, Outlet, useParams } from "react-router";
+import { useLiveConnection } from "../lib/live";
 import type { ProjectOutlet } from "../lib/project-outlet";
 import type { Project } from "../lib/types";
 import { useApi } from "../lib/useApi";
@@ -14,6 +15,7 @@ export function ProjectLayout() {
   const { projectId = "" } = useParams();
   const { data, error, reload } = useApi<{ project: Project }>(`/api/dashboard/projects/${projectId}`);
   const project = data?.project.id === projectId ? data.project : undefined;
+  const live = useLiveConnection(projectId);
 
   if (error?.status === 404) {
     return (
@@ -28,7 +30,7 @@ export function ProjectLayout() {
   if (error) return <ErrorBox error={error} />;
   if (!project) return <Loading />;
 
-  const outlet: ProjectOutlet = { project, reloadProject: reload };
+  const outlet: ProjectOutlet = { project, reloadProject: reload, live };
   return (
     <div className="animate-rise">
       <Suspense fallback={<Loading />}>

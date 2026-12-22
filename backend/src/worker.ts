@@ -36,11 +36,12 @@ import {
   type EventJobData,
   type LogsJobData,
 } from "./jobs.js";
-import { AlertModel } from "./models/index.js";
+import { AlertModel, FixModel, IssueModel } from "./models/index.js";
 import { Batcher } from "./processing/batcher.js";
 import { processEvents, type ProcessOutcome, type ProcessResult } from "./processing/process-events.js";
 import { processLogs } from "./processing/process-logs.js";
 import { deliverAlert, type DeliveryResult } from "./alerts/deliver.js";
+import { LivePublisher } from "./live/publisher.js";
 
 /** An alert still "pending" after this long is queued again by the sweeper. */
 const SWEEP_AFTER_MS = 30_000;
@@ -54,6 +55,20 @@ async function main() {
   // Workers wait on Redis with blocking commands, so BullMQ requires
   // maxRetriesPerRequest: null (keep retrying instead of failing the command).
   const connection = new Redis(config.REDIS_URL, { maxRetriesPerRequest: null });
+
+  // --- Live updates (Phase 17): tell open dashboards what changed ----------------
+  const live = new LivePublisher(config.REDIS_URL);
+  /** The AI and the fix agent's jobs know the issue or the fix: find the project (and issue) to notify */
+  const notifyIssue = (issueId: string, kind: "ai") =>
+    IssueModel.findById(issueId, { projectId: 1 })
+      .lean()
+      .then((issue) => issue && live.notify(issue.projectId.toString(), issueId, kind))
+      .catch(() => {});
+  const notifyFix = (fixId: string) =>
+    FixModel.findById(fixId, { projectId: 1, issueId: 1 })
+      .lean()
+      .then((fix) => fix && live.notify(fix.projectId.toString(), fix.issueId.toString(), "fix"))
+      .catch(() => {});
 
   // --- Events ----------------------------------------------------------------
   // Jobs are collected into batches and each batch is written in one MongoDB
@@ -208,8 +223,9 @@ async function main() {
   let logLines = 0;
   let lastLogLines = 0;
 
-  eventsWorker.on("completed", (_job, result) => {
+  eventsWorker.on("completed", (job, result) => {
     counts[result.outcome]++;
+    if (result.outcome !== "duplicate") live.notify(job.data.projectId, result.issueId, result.outcome === "new_issue" ? "new" : "event");
     if (result.outcome === "new_issue") {
       console.log(`New issue ${result.issueId}`);
       if (aiEnabled) {
@@ -254,17 +270,25 @@ async function main() {
 
   aiWorker.on("completed", (job, result) => {
     if (result === "done") console.log(`AI analysis done for issue ${job.data.issueId}`);
+    void notifyIssue(job.data.issueId, "ai");
   });
   aiWorker.on("failed", (job, err) => {
     if (!job) return;
     const maxAttempts = job.opts.attempts ?? 1;
     const final = err instanceof UnrecoverableError || err.name === "UnrecoverableError" || job.attemptsMade >= maxAttempts;
     console.error(`AI analysis of issue ${job.data.issueId} failed (attempt ${job.attemptsMade}/${maxAttempts}): ${err.message}`);
-    if (final) markAiFailed(job.data.issueId, err.message).catch(() => {});
+    if (final) {
+      markAiFailed(job.data.issueId, err.message)
+        .then(() => notifyIssue(job.data.issueId, "ai"))
+        .catch(() => {});
+    }
   });
 
   agentWorker.on("completed", (job, result) => {
-    if (job.data.task !== "index") console.log(`Fix ${job.data.fixId} (${job.data.task}): ${result}`);
+    if (job.data.task !== "index") {
+      console.log(`Fix ${job.data.fixId} (${job.data.task}): ${result}`);
+      void notifyFix(job.data.fixId);
+    }
     else console.log(`Code knowledge for project ${job.data.projectId}: ${result}`);
   });
   agentWorker.on("failed", (job, err) => {
@@ -274,7 +298,11 @@ async function main() {
     if (job.data.task !== "index") {
       const fixId = job.data.fixId;
       console.error(`Fix ${fixId} (${job.data.task}) failed (attempt ${job.attemptsMade}/${maxAttempts}): ${err.message}`);
-      if (final) (job.data.task === "preview" ? markFixFailed(fixId, err.message) : markApplyFailed(fixId, err.message)).catch(() => {});
+      if (final) {
+        (job.data.task === "preview" ? markFixFailed(fixId, err.message) : markApplyFailed(fixId, err.message))
+          .then(() => notifyFix(fixId))
+          .catch(() => {});
+      }
       return;
     }
     console.error(`Code knowledge for project ${job.data.projectId} failed (attempt ${job.attemptsMade}/${maxAttempts}): ${err.message}`);
@@ -333,6 +361,7 @@ async function main() {
     await batcher.flush(); // write the partly filled batch so those jobs complete
     await closing;
     await Promise.all([alertsQueue.close(), aiQueue.close(), agentQueue.close()]);
+    await live.close();
     connection.disconnect();
     await disconnectDB();
     process.exit(0);

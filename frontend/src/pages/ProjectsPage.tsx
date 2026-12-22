@@ -66,18 +66,18 @@ function ProjectCard({ project, now }: { project: ProjectSummary; now: number })
   return (
     <Link
       to={`/projects/${project.id}`}
-      className="group flex h-full flex-col rounded-2xl border border-border bg-card p-6 shadow-[0_1px_2px_rgb(0_0_0/0.04)] transition-[border-color,box-shadow,transform] duration-200 hover:-translate-y-0.5 hover:border-input hover:shadow-lg"
+      className="group flex h-full flex-col rounded-2xl border border-border bg-card p-5 shadow-[0_1px_2px_rgb(0_0_0/0.04)] transition-[border-color,box-shadow,transform] duration-200 hover:-translate-y-0.5 hover:border-input hover:shadow-lg"
     >
       <div className="flex items-center gap-3">
-        <ProjectTile name={project.name} className="h-9 w-9 rounded-xl text-sm" />
+        <ProjectTile name={project.name} className="h-8 w-8 rounded-lg text-sm" />
         <p className="min-w-0 flex-1 truncate font-semibold text-foreground">{project.name}</p>
         <ArrowRight className="h-4 w-4 -translate-x-1 text-faint opacity-0 transition-all group-hover:translate-x-0 group-hover:opacity-100" aria-hidden />
       </div>
-      <p className={cn("mt-8 text-4xl font-semibold tracking-tight tabular-nums", healthy ? "text-foreground" : "text-danger")}>
+      <p className={cn("mt-5 text-3xl font-semibold tracking-tight tabular-nums", healthy ? "text-foreground" : "text-danger")}>
         {project.openIssues.toLocaleString()}
       </p>
-      <p className="mt-1 text-sm text-muted-foreground">{project.openIssues === 1 ? "open issue" : "open issues"}</p>
-      <div className="mt-6 flex items-center justify-between border-t border-border/60 pt-4 text-xs">
+      <p className="mt-0.5 text-xs text-muted-foreground">{project.openIssues === 1 ? "open issue" : "open issues"}</p>
+      <div className="mt-4 flex items-center justify-between border-t border-border/60 pt-3 text-xs">
         <span className={cn("inline-flex items-center gap-1.5 font-medium", healthy ? "text-success" : "text-danger")}>
           <span className={cn("h-1.5 w-1.5 rounded-full", healthy ? "bg-success" : "animate-pulse bg-danger")} aria-hidden />
           {healthy ? "All clear" : "Needs attention"}
@@ -94,9 +94,9 @@ function NewProjectTile({ onClick }: { onClick: () => void }) {
     <button
       type="button"
       onClick={onClick}
-      className="group flex h-full min-h-56 w-full flex-col items-center justify-center rounded-2xl border border-dashed border-border text-sm text-muted-foreground transition-colors hover:border-brand/40 hover:bg-brand/[0.03] hover:text-foreground"
+      className="group flex h-full min-h-40 w-full flex-col items-center justify-center rounded-2xl border border-dashed border-border text-sm text-muted-foreground transition-colors hover:border-brand/40 hover:bg-brand/[0.03] hover:text-foreground"
     >
-      <span className="grid h-10 w-10 place-items-center rounded-full bg-muted ring-1 ring-border transition-colors group-hover:bg-brand/10 group-hover:text-brand group-hover:ring-brand/25">
+      <span className="grid h-9 w-9 place-items-center rounded-full bg-muted ring-1 ring-border transition-colors group-hover:bg-brand/10 group-hover:text-brand group-hover:ring-brand/25">
         <Plus className="h-4 w-4" aria-hidden />
       </span>
       <span className="mt-3 font-medium">New project</span>
@@ -145,9 +145,9 @@ export function ProjectsPage() {
 
       {!data ? (
         !error && (
-          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {[0, 1, 2].map((i) => (
-              <Skeleton key={i} className="h-56 rounded-2xl" />
+              <Skeleton key={i} className="h-40 rounded-2xl" />
             ))}
           </div>
         )
@@ -162,7 +162,7 @@ export function ProjectsPage() {
           </EmptyState>
         )
       ) : (
-        <ul className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+        <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {projects.map((p) => (
             <li key={p.id}>
               <ProjectCard project={p} now={now} />

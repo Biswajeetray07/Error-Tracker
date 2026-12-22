@@ -1,6 +1,6 @@
 import { Fragment, useState } from "react";
 import { Link } from "react-router";
-import { DangerConfirm } from "../../components/AdminLayout";
+import { DangerConfirm } from "../../components/DangerConfirm";
 import { Badge, Button, EmptyState, ErrorBox, Loading, Notice, Pagination, SearchBox, Segmented, TableFrame } from "../../components/ui";
 import type { AdminProject, AdminProjectRow, Paged } from "../../lib/admin-types";
 import { timeAgo } from "../../lib/format";

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router";
-import { DangerConfirm } from "../../components/AdminLayout";
+import { DangerConfirm } from "../../components/DangerConfirm";
 import { Button, Card, ErrorBox, Field, Loading, Notice, PageHeader } from "../../components/ui";
 import { ACTION_LABELS, type AdminUserDetail } from "../../lib/admin-types";
 import { dateTime, plural, timeAgo } from "../../lib/format";

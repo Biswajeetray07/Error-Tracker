@@ -1,8 +1,9 @@
 import { ChevronRight, PartyPopper, SearchX } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { EventsChart } from "../components/EventsChart";
-import { Badge, EmptyState, ErrorBox, PageHeader, Pagination, SearchBox, Segmented, Skeleton, StatusBadge } from "../components/ui";
+import { Badge, EmptyState, ErrorBox, LiveBadge, PageHeader, Pagination, SearchBox, Segmented, Skeleton, StatusBadge } from "../components/ui";
+import { useLiveUpdates, type LiveConnection } from "../lib/live";
 import { plural, serviceColor, timeAgo } from "../lib/format";
 import { useProject } from "../lib/project-outlet";
 import { selectClass } from "../lib/styles";
@@ -31,14 +32,18 @@ function splitTitle(title: string): [string | null, string] {
   return [null, title];
 }
 
-function IssueRow({ issue, projectId, now }: { issue: IssueListItem; projectId: string; now: number }) {
+function IssueRow({ issue, projectId, now, fresh }: { issue: IssueListItem; projectId: string; now: number; fresh: boolean }) {
   const [type, message] = splitTitle(issue.title);
   const dot = issue.status === "unresolved" ? "bg-danger" : issue.status === "resolved" ? "bg-success" : "bg-faint";
   return (
     <li>
       <Link
         to={`/projects/${projectId}/issues/${issue._id}`}
-        className="group grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3 px-4 py-3.5 transition-[background-color,box-shadow] hover:bg-muted/40 hover:shadow-[inset_2px_0_0_var(--brand)] sm:grid-cols-[auto_minmax(0,1fr)_5.5rem_7rem_auto]"
+        className={cn(
+          "group grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3 px-4 py-3.5 transition-[background-color,box-shadow] duration-700 hover:bg-muted/40 hover:shadow-[inset_2px_0_0_var(--brand)] sm:grid-cols-[auto_minmax(0,1fr)_5.5rem_7rem_auto]",
+          // Just changed (live update): a short teal glow
+          fresh && "bg-brand/5 shadow-[inset_2px_0_0_var(--brand)]",
+        )}
       >
         <span className={cn("mt-1.5 h-2 w-2 rounded-full", dot)} aria-label={issue.status} />
         <div className="min-w-0">
@@ -76,8 +81,12 @@ function IssueRow({ issue, projectId, now }: { issue: IssueListItem; projectId: 
 }
 
 /** Errors over the last 14 days: totals on the left, bars on the right */
-function Overview({ projectId }: { projectId: string }) {
+function Overview({ projectId, live }: { projectId: string; live: LiveConnection }) {
   const stats = useEventsPerDay(projectId);
+  // A new error: the totals and today's bar change
+  useLiveUpdates(live, (issues) => {
+    if (issues.some((i) => i.kinds.includes("new") || i.kinds.includes("event"))) stats.reload();
+  });
   const days = stats.data?.days;
   const today = days?.[days.length - 1]?.events ?? 0;
   const peak = days?.reduce((best, d) => (d.events > best.events ? d : best), days[0]!);
@@ -107,7 +116,7 @@ function Overview({ projectId }: { projectId: string }) {
 }
 
 export function IssuesPage() {
-  const { project } = useProject();
+  const { project, live } = useProject();
   const now = useNow();
   // Filters live in the URL: a filtered view can be bookmarked or shared
   const [params, setParams] = useSearchParams();
@@ -128,7 +137,20 @@ export function IssuesPage() {
   query.set("sort", sort);
   query.set("page", String(page));
 
-  const { data, error, loading } = useApi<IssueListResponse>(`/api/dashboard/projects/${project.id}/issues?${query}`);
+  const { data, error, changing, reload } = useApi<IssueListResponse>(`/api/dashboard/projects/${project.id}/issues?${query}`);
+  // Live: re-load the list when errors arrive; the issues that changed glow for a few seconds
+  const [fresh, setFresh] = useState<ReadonlySet<string>>(new Set());
+  useLiveUpdates(live, (issues) => {
+    const changed = issues.filter((i) => i.kinds.includes("new") || i.kinds.includes("event")).map((i) => i.id);
+    if (changed.length === 0) return;
+    reload();
+    setFresh(new Set(changed));
+  });
+  useEffect(() => {
+    if (fresh.size === 0) return;
+    const timer = setTimeout(() => setFresh(new Set()), 4000);
+    return () => clearTimeout(timer);
+  }, [fresh]);
   const [search, setSearch] = useState(params.get("q") ?? "");
 
   /** Change one filter; any filter change goes back to page 1 */
@@ -158,9 +180,9 @@ export function IssuesPage() {
 
   return (
     <div>
-      <PageHeader eyebrow={project.name} title="Issues" />
+      <PageHeader eyebrow={project.name} title="Issues" actions={<LiveBadge state={live.state} />} />
       <div className="space-y-6">
-      <Overview projectId={project.id} />
+      <Overview projectId={project.id} live={live} />
       <div className="space-y-3">
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <Segmented
@@ -237,7 +259,7 @@ export function IssuesPage() {
           )}
         </EmptyState>
       ) : (
-        <div className={cn("overflow-hidden rounded-2xl border border-border bg-card shadow-[0_1px_2px_rgb(0_0_0/0.04)] transition-opacity", loading && "opacity-60")}>
+        <div className={cn("overflow-hidden rounded-2xl border border-border bg-card shadow-[0_1px_2px_rgb(0_0_0/0.04)] transition-opacity", changing && "opacity-60")}>
           <div className="hidden grid-cols-[auto_minmax(0,1fr)_5.5rem_7rem_auto] gap-x-3 border-b border-border/60 bg-muted/40 px-4 py-2 text-[11px] font-medium tracking-wide text-faint uppercase sm:grid">
             <span className="w-2" />
             <span>Issue</span>
@@ -247,7 +269,7 @@ export function IssuesPage() {
           </div>
           <ul className="divide-y divide-border/60">
             {data.issues.map((issue) => (
-              <IssueRow key={issue._id} issue={issue} projectId={project.id} now={now} />
+              <IssueRow key={issue._id} issue={issue} projectId={project.id} now={now} fresh={fresh.has(issue._id)} />
             ))}
           </ul>
           {data.total > data.limit && (

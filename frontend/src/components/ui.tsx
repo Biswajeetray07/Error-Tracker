@@ -535,6 +535,26 @@ export function LearnMore({ section, children = "Learn more" }: { section: strin
   );
 }
 
+/** "Live" while the dashboard gets live updates; "Reconnecting…" otherwise (pages still work, just without auto-refresh) */
+export function LiveBadge({ state }: { state: "connecting" | "live" | "offline" }) {
+  const live = state === "live";
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset",
+        live ? "bg-success/10 text-success ring-success/25" : "bg-muted text-muted-foreground ring-border",
+      )}
+      title={live ? "New errors appear here by themselves" : "Live updates are reconnecting; refresh to see the latest"}
+    >
+      <span className="relative flex h-1.5 w-1.5">
+        {live && <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-success/70" />}
+        <span className={cn("relative inline-flex h-1.5 w-1.5 rounded-full", live ? "bg-success" : "bg-faint")} />
+      </span>
+      {live ? "Live" : state === "connecting" ? "Connecting…" : "Reconnecting…"}
+    </span>
+  );
+}
+
 export function Badge({ children, className = "bg-muted text-foreground/80 ring-border", title }: { children: ReactNode; className?: string; title?: string }) {
   return (
     <span title={title} className={cn("inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium whitespace-nowrap ring-1 ring-inset", className)}>

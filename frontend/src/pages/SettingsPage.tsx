@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { GitBranch, Globe } from "lucide-react";
-import { useSearchParams } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 import { SetupSnippet } from "../components/SetupSnippet";
+import { DangerConfirm } from "../components/DangerConfirm";
 import { KeyRow } from "../components/KeyRow";
 import { Badge, Button, Card, ErrorBox, Field, LearnMore, Notice, PageHeader, TabBar } from "../components/ui";
 import { api, toApiError, type ApiError } from "../lib/api";
@@ -49,7 +50,12 @@ export function SettingsPage() {
             {connectedViaApp && <KnowledgeCard index={project.codeIndex} base={base} onChanged={reloadProject} />}
           </>
         )}
-        {tab === "general" && <RenameCard name={project.name} base={base} onSaved={reloadProject} />}
+        {tab === "general" && (
+          <>
+            <RenameCard name={project.name} base={base} onSaved={reloadProject} />
+            <DeleteProjectCard name={project.name} base={base} />
+          </>
+        )}
       </div>
     </div>
   );
@@ -621,5 +627,39 @@ function RenameCard({ name, base, onSaved }: { name: string; base: string; onSav
         )}
       </Card>
     </form>
+  );
+}
+
+/** Deletes the project and all its data, after typing its name */
+function DeleteProjectCard({ name, base }: { name: string; base: string }) {
+  const navigate = useNavigate();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<ApiError | null>(null);
+
+  async function remove(typed: string) {
+    setBusy(true);
+    setError(null);
+    try {
+      await api(base, { method: "DELETE", body: { confirm: typed } });
+      navigate("/projects", { replace: true });
+    } catch (err) {
+      setError(toApiError(err));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card className="border-danger/30" title="Delete project" description="Its keys, issues, events, logs and fixes are deleted at once. This can't be undone.">
+      <div className="space-y-4">
+        <DangerConfirm
+          label="Delete project"
+          confirmText={name}
+          explanation="Apps still sending with its keys get refused. Pull requests the agent opened stay on GitHub."
+          busy={busy}
+          onConfirm={(typed) => void remove(typed)}
+        />
+        <ErrorBox error={error} />
+      </div>
+    </Card>
   );
 }

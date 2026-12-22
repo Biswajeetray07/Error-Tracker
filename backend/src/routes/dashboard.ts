@@ -3,6 +3,7 @@ import { Types } from "mongoose";
 import { z } from "zod";
 import { requireAuth, requireProjectOwner } from "../middleware/require-auth.js";
 import { forgetProject } from "../middleware/api-key-auth.js";
+import { openLiveStream } from "../live/hub.js";
 import {
   AlertModel,
   CodeFileModel,
@@ -18,6 +19,7 @@ import {
 } from "../models/index.js";
 import { formatIssues } from "../ingest/schemas.js";
 import { getEventContext } from "../services/event-context.js";
+import { deleteProjectAndData } from "../services/project-data.js";
 import { sendTestAlert } from "../alerts/deliver.js";
 import { markAiPending } from "../ai/analyze.js";
 import { aiConfig, config } from "../config.js";
@@ -203,6 +205,10 @@ dashboardRouter.post("/projects", async (req, res) => {
 const projectRouter = Router({ mergeParams: true });
 dashboardRouter.use("/projects/:projectId", requireProjectOwner, projectRouter);
 
+// GET /projects/:projectId/live -> Server-Sent Events: "update" messages when issues
+// change (new issue, new event, AI done, fix step), sent by the worker through Redis
+projectRouter.get("/live", openLiveStream);
+
 const EventStatsQuery = z.object({
   days: z.coerce.number().int().min(1).max(90).default(14),
   issueId: z.string().regex(/^[0-9a-f]{24}$/i).optional(),
@@ -294,6 +300,26 @@ projectRouter.patch("/", async (req, res) => {
   // The key cache holds the allowed origins: apply the new list now
   if (allowedOrigins) forgetProject(req.projectId!);
   res.json({ project: projectView(project!) });
+});
+
+const DeleteProjectSchema = z.object({ confirm: z.string() });
+
+// DELETE /projects/:projectId { confirm: <the project's name> } -> the project and all its
+// data are deleted; its keys stop working at once. (Branches and pull requests the fix agent
+// made stay on GitHub, and so does the Tracewise app's installation: removed there.)
+projectRouter.delete("/", async (req, res) => {
+  const parsed = DeleteProjectSchema.safeParse(req.body ?? {});
+  const project = await ProjectModel.findById(req.projectId, { name: 1 }).lean();
+  if (!project) {
+    res.status(404).json({ error: "Project not found" });
+    return;
+  }
+  if (!parsed.success || parsed.data.confirm.trim() !== project.name) {
+    res.status(400).json({ error: "Type the project's name to confirm" });
+    return;
+  }
+  await deleteProjectAndData(project);
+  res.json({ ok: true });
 });
 
 const RotateKeySchema = z.object({ key: z.enum(["server", "browser"]).default("server") });

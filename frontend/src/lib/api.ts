@@ -107,6 +107,20 @@ export async function api<T>(path: string, options: ApiOptions = {}): Promise<T>
   return data as T;
 }
 
+/**
+ * Opens a long-lived GET (a Server-Sent Events stream) with the access token, refreshing it
+ * once on 401 like api(). Returns the open response; the caller reads its body.
+ */
+export async function openStream(path: string, signal: AbortSignal): Promise<Response> {
+  let res = await send(path, { signal });
+  if (res.status === 401) {
+    if (await refreshAccessToken()) res = await send(path, { signal });
+    if (res.status === 401) onUnauthorized?.();
+  }
+  if (!res.ok || !res.body) throw new ApiError(res.status, `Live updates unavailable (${res.status})`);
+  return res;
+}
+
 export function toApiError(err: unknown): ApiError {
   if (err instanceof ApiError) return err;
   return new ApiError(0, err instanceof Error ? err.message : String(err));
