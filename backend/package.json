@@ -6,31 +6,9 @@
     "dev": "tsx watch src/server.ts",
     "start": "tsx src/server.ts",
     "typecheck": "node node_modules/typescript/bin/tsc --noEmit",
-    "seed": "tsx scripts/seed.ts",
-    "send:event": "tsx scripts/send-test-event.ts",
     "worker": "tsx watch src/worker.ts",
-    "test": "vitest run",
-    "test:grouping": "tsx scripts/test-grouping.ts",
-    "test:correlation": "tsx scripts/test-correlation.ts",
-    "test:alerts": "tsx scripts/test-alerts.ts",
-    "test:dashboard": "tsx scripts/test-dashboard-api.ts",
-    "test:sdk": "tsx scripts/test-sdk-e2e.ts",
-    "test:browser": "tsx scripts/test-browser-sdk.ts",
-    "test:pii": "tsx scripts/test-pii.ts",
-    "test:keys": "tsx scripts/test-keys.ts",
-    "test:live": "tsx scripts/test-live.ts",
-    "test:ai": "tsx scripts/test-ai.ts",
     "ai:index": "tsx scripts/ai-index.ts",
-    "agent:index": "tsx scripts/agent-index.ts",
-    "test:knowledge": "tsx scripts/test-knowledge.ts",
-    "test:preview": "tsx scripts/test-preview.ts",
-    "test:apply": "tsx scripts/test-apply.ts",
-    "test:confirm": "tsx scripts/test-confirm.ts",
-    "test:agent": "tsx scripts/test-agent.ts",
-    "test:docker": "tsx scripts/test-docker.ts",
-    "test:burst": "tsx scripts/test-burst.ts",
-    "set:webhook": "tsx scripts/set-webhook.ts",
-    "claim:demo": "tsx scripts/claim-demo.ts"
+    "agent:index": "tsx scripts/agent-index.ts"
   },
   "keywords": [],
   "author": "",
@@ -56,7 +34,6 @@
     "@types/node": "^26.6.12",
     "@types/nodemailer": "^8.0.2",
     "tsx": "^4.23.16",
-    "typescript": "^7.1.2",
-    "vitest": "^5.1.2"
+    "typescript": "^7.1.2"
   }
 }

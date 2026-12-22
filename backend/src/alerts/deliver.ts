@@ -100,7 +100,7 @@ export async function deliverAlert(alertId: string): Promise<DeliveryResult> {
   return "sent";
 }
 
-/** "Send test alert" button (and the set:webhook script). Sends right away, no queue. */
+/** "Send test alert" button. Sends right away, no queue. */
 export async function sendTestAlert(projectId: string): Promise<{ ok: true } | { ok: false; error: string }> {
   if (!Types.ObjectId.isValid(projectId)) return { ok: false, error: "Project not found" };
   const project = await ProjectModel.findById(projectId).lean();

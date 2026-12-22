@@ -12,6 +12,5 @@
 .agents
 CLAUDE.md
 docs
-demo-app
 tracewise-demo-shop
 *.pem

@@ -410,14 +410,18 @@ function IssueChart({ projectId, issueId, live }: { projectId: string; issueId: 
 }
 
 /** Up to 2 badges, then "+N" (the full list is in the tooltip) */
+/** A git commit SHA is shown short, like GitHub does (the full value is in the tooltip) */
+const shortValue = (v: string) => (/^[0-9a-f]{40}$/i.test(v) ? v.slice(0, 7) : v);
+
 function badges(values: string[], color?: (v: string) => string) {
   if (values.length === 0) return <span className="text-muted-foreground">—</span>;
   const shown = values.slice(0, 2);
   return (
-    <span className="flex min-w-0 flex-wrap items-center gap-1" title={values.join(", ")}>
+    <span className="flex w-full min-w-0 flex-wrap items-center gap-1" title={values.join(", ")}>
       {shown.map((v) => (
-        <Badge key={v} className={color?.(v)}>
-          {v}
+        // max-w-full + truncate: a long name ends in "…" inside its cell instead of spilling out
+        <Badge key={v} className={cn("max-w-full", color?.(v) ?? "bg-muted text-foreground/80 ring-border")}>
+          <span className="min-w-0 truncate">{shortValue(v)}</span>
         </Badge>
       ))}
       {values.length > 2 && <span className="text-xs text-muted-foreground">+{values.length - 2}</span>}

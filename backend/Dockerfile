@@ -15,7 +15,7 @@ COPY --chown=node:node sdk/ sdk/
 RUN cd sdk && npm run build
 
 # 2. The backend. Dev dependencies stay: tsx runs the TypeScript, and the
-#    test scripts can run inside the container (docker compose exec api npm test)
+#    index scripts can run inside the container (docker compose exec api npm run ai:index)
 COPY --chown=node:node backend/package.json backend/package-lock.json backend/
 RUN cd backend && npm ci --no-audit --no-fund
 COPY --chown=node:node backend/ backend/

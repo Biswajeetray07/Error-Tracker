@@ -3,6 +3,8 @@
 > **This file is the source of truth.** Locked on 2026-12-20.
 > Every claim in the resume description below must be backed by a phase **and** a passing acceptance check.
 > A claim is not "done" until its check passes. Update the status table after every phase.
+>
+> **Cleanup (2026-12-22, user decision, before the public deploy):** the test code was removed from the repo: the `backend/scripts/test-*.ts` checks, every `*.test.ts` unit test, vitest, the demo-app folder, the seed/demo scripts (`seed`, `send:event`, `set:webhook`, `claim:demo`) and `docs/demo-shop-bugs.md`. The results recorded below were measured with them before the cleanup. The code is still in git history (commit 29b5edf and earlier). Only `ai:index` and `agent:index` remain in `backend/scripts/`.
 
 ---
 
@@ -266,7 +268,21 @@ Package `tracewise-sdk` in `sdk/` (TypeScript, **ESM only**: Node ≥ 22 can `re
 Tracewise = a **platform with a drop-in SDK** (not a plugin): only the SDK goes inside a website; the platform runs separately. Any JS/TS website can use it once these exist:
 - **Publish the SDK** on npm (`npm install tracewise-sdk`) + a `<script>` build for plain HTML sites.
 - **Source maps:** Node apps run with `--enable-source-maps` (stack traces show `.ts` files and lines); bundled browser apps upload their source maps after each build (small CLI) and Tracewise maps `index-a1b2.js:1:48213` back to `src/...tsx:42` (needed for readable traces, the AI and the agent).
-- **Deploy Tracewise publicly** (live demo link): Atlas is already in the cloud; API, worker, dashboard and Redis on a host (free options checked when we get there). A deployed website can't send errors to `localhost`.
+- **Deploy Tracewise publicly** (live demo link) 🔄 **files written, not yet verified (2026-12-22)**. A deployed website can't send errors to `localhost`.
+  - **Host (user decision 2026-12-22):** Oracle Cloud Always Free.
+    - Why: Vercel + Railway costs about $5/month, and Render's free plan has no background worker.
+    - The server is one Ampere A1 VM (2 OCPU / 12 GB, Ubuntu 24.04) running `deploy/docker-compose.yml`: redis, api, worker and `web`.
+    - `web` = Caddy with automatic HTTPS, serving the built dashboard and forwarding `/api` + `/health`. Only ports 80/443 are published.
+    - Address: a DuckDNS name. Database: a separate Atlas M0 project. An M0 allows 3 search indexes in total and Tracewise needs 2, so dev and prod can't share one.
+    - A second GitHub App for the public address, because an app has one Setup URL.
+  - **Guide:** `docs/deploy.md`.
+  - **Checks (to do):**
+    - `docker compose ps`: all up, api healthy.
+    - Caddy logs show the certificate was obtained.
+    - `https://DOMAIN/health`: db + redis up.
+    - Sign up with the emailed code.
+    - An event sent from the laptop over the internet returns 202 and shows up live in the dashboard.
+    - `ai:index` + `agent:index` on the new cluster.
 - **Real-time view (user decision 2026-12-21):** errors already arrive in ~1–2 s and alerts are instant; what's missing is the dashboard updating by itself:
   - **Live updates (SSE)** → built as **Phase 17**. Plan was: the worker publishes "issue created / event count changed / AI done" to Redis pub/sub; the API streams them to the open dashboard with Server-Sent Events (per project, login required); the issues list and issue page update without a refresh. (Moved here from the backlog.)
   - **Live feed page:** a "Live" tab per project: errors and log lines as they arrive (pause / filter by service and level).

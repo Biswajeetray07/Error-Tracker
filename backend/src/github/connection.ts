@@ -16,7 +16,7 @@ export function parseRepo(input: string): string | null {
   return REPO_PATTERN.test(repo) ? repo : null;
 }
 
-/** Folder of the app inside the repo: "/", "" or "./" -> "" (repo root); "demo-app/" -> "demo-app". null if unsafe. */
+/** Folder of the app inside the repo: "/", "" or "./" -> "" (repo root); "web/" -> "web". null if unsafe. */
 export function normalizeRootDir(input: string): string | null {
   const parts = input
     .trim()

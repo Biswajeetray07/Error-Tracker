@@ -6,8 +6,7 @@ const projectSchema = new Schema(
   {
     name: { type: String, required: true, trim: true },
     /** The user who owns it. Only the owner can see the project in the dashboard.
-     *  (Optional only so projects made by scripts before Phase 9 still load:
-     *  claim those with `npm run claim:demo -- <email>`.) */
+     *  (Optional only so projects made before Phase 9 still load.) */
     ownerId: { type: Schema.Types.ObjectId, ref: "User" },
     /** The SERVER key (Phase 16): secret, for Node.js apps (kept in their .env). Write-only:
      *  it can only SEND data, never read it. Refused when sent from a web page (Origin header).

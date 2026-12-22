@@ -12,10 +12,10 @@ Tracewise catches every crash together with the logs that led to it, groups a th
 
 | What | Result | How it was measured |
 |---|---|---|
-| Burst of 10,000 crashes | **820 events/s accepted, API p95 102 ms**; 1,633 events queued at the end of the burst, drained in 2.0 s; the API stayed responsive throughout | `npm run test:burst`, 50 parallel clients, whole stack in Docker on one laptop |
+| Burst of 10,000 crashes | **820 events/s accepted, API p95 102 ms**; 1,633 events queued at the end of the burst, drained in 2.0 s; the API stayed responsive throughout | Burst test: 50 parallel clients, whole stack in Docker on one laptop |
 | Duplicates and retries | 10,000 events → **1 issue, 1 alert**; 1,000 events re-sent with the same IDs → **0 duplicates** | same test |
 | Rate limiting | With the normal limit (500/s per project), 669 requests got `429`, the clients waited and re-sent, **none lost** | same test |
-| AI fix agent | **Fixed 4 of 5 planted bugs**: pull request with green CI **and** every hidden test passing (tests the agent never sees) | `npm run test:agent`, Groq `qwen/qwen3.8-27b` |
+| AI fix agent | **Fixed 4 of 5 planted bugs**: pull request with green CI **and** every hidden test passing (tests the agent never sees) | Agent test on a demo shop with 5 planted bugs, Groq `qwen/qwen3.8-27b` |
 
 ## What it does
 
@@ -65,13 +65,14 @@ In `backend/.env`, set `JWT_SECRET` (the file shows how to generate one). The AI
 
 ```bash
 docker compose up -d --build
-docker compose exec api npm run seed     # creates a "Demo App" project and prints its API key
 ```
 
-- Dashboard: **http://localhost:8080** (sign up: a 6-digit code is emailed, so set `MAIL_USER` and `MAIL_PASS` in `backend/.env` first, see `.env.example`; then `docker compose exec api npm run claim:demo -- <your email>` to see the demo project)
+- Dashboard: **http://localhost:8080** (sign up: a 6-digit code is emailed, so set `MAIL_USER` and `MAIL_PASS` in `backend/.env` first, see `.env.example`). Create a project: its setup page shows the keys for the SDK.
 - API for the SDKs: **http://localhost:4000**
 
 The stack runs five containers: `api`, `worker`, `dashboard` (nginx), `mongo` (MongoDB Atlas Local, with Vector Search) and `redis`. With the AI keys set, run `docker compose exec api npm run ai:index` once to create the vector index.
+
+To put Tracewise on the internet with HTTPS (one free Oracle Cloud server + a free Atlas cluster), see [docs/deploy.md](docs/deploy.md) and `deploy/`.
 
 ## Using the SDK
 
@@ -135,28 +136,13 @@ cd frontend && npm install && npm run dev     # terminal 3: dashboard on :5173
 
 In `backend/.env`, set `MONGODB_URI` and `REDIS_URL` to your own servers.
 
-## Tests
-
-| Command (in `backend/`) | Checks |
-|---|---|
-| `npm test` | Unit tests (fingerprinting, prompts, fix-agent safety checks, ...) |
-| `npm run test:grouping` | 1,000 events → 1 issue; idempotent writes, also with 2 workers racing |
-| `npm run test:correlation` | Logs from two services joined by request ID |
-| `npm run test:alerts` | 5,000-event burst → exactly 1 alert; regression → 1 more |
-| `npm run test:pii` | Personal data removed from everything stored |
-| `npm run test:ai` | AI answer cites real frames, logs and the similar past issue; no personal data in the prompt |
-| `npm run test:burst` | The burst numbers above |
-| `npm run test:agent` | The fix rate above (needs the demo shop repo) |
-
-In Docker, run them inside the containers, e.g. `docker compose exec api npm run test:grouping`.
-
 ## Project layout
 
 ```
-backend/    API + worker (Express, BullMQ, Mongoose), test scripts
+backend/    API + worker (Express, BullMQ, Mongoose), Atlas index scripts
 frontend/   dashboard (React, Vite, Tailwind)
 sdk/        Node + browser SDK (TypeScript)
-demo-app/   two small services (api -> payments) with a real bug, for demos
+deploy/     public deployment: Docker Compose + Caddy (HTTPS), see docs/deploy.md
 docs/       ROADMAP.md: every claim above and the check that proves it
 ```
 

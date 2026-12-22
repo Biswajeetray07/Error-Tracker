@@ -1,0 +1,102 @@
+# Tracewise on a public server (step by step: docs/deploy.md)
+#   cd deploy
+#   docker compose up -d --build
+#
+# Differences from the local docker-compose.yml in the repo root:
+# - The database is MongoDB Atlas (MONGODB_URI in backend/.env), not a container.
+# - Caddy is the only thing reachable from the internet (ports 80 and 443). It gets a free
+#   HTTPS certificate, serves the dashboard and forwards /api and /health to the api container.
+# - Everything is one address, https://DOMAIN: the dashboard, the login cookie and the SDKs.
+#
+# DOMAIN comes from deploy/.env (copy .env.example). Secrets come from backend/.env on the
+# server; neither file is ever committed.
+name: tracewise-prod
+
+x-logging: &logging
+  # Keep at most 3 x 10 MB of logs per container, so the disk never fills up
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-backend: &backend
+  build:
+    context: ..
+    dockerfile: backend/Dockerfile
+  image: tracewise-prod-backend
+  init: true
+  env_file: ../backend/.env
+  environment:
+    NODE_ENV: production
+    PORT: "4000"
+    REDIS_URL: redis://redis:6379
+    DASHBOARD_URL: https://${DOMAIN:?put DOMAIN=yourname.duckdns.org in deploy/.env}
+    # Caddy is the one proxy in front of the API: client addresses come from
+    # X-Forwarded-For, so the login rate limits count per real address
+    TRUST_PROXY: "1"
+  depends_on:
+    redis:
+      condition: service_healthy
+  logging: *logging
+  restart: unless-stopped
+
+services:
+  # BullMQ needs Redis to never evict keys. Not published: only the containers reach it.
+  redis:
+    image: redis:8-alpine
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    logging: *logging
+    restart: unless-stopped
+
+  api:
+    <<: *backend
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://localhost:4000/health').then(r => r.json()).then(h => process.exit(h.db === 'up' && h.redis === 'up' ? 0 : 1), () => process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+
+  worker:
+    <<: *backend
+    command: ["node_modules/.bin/tsx", "src/worker.ts"]
+
+  # HTTPS + the dashboard. The image contains the built dashboard (deploy/web.Dockerfile).
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/web.Dockerfile
+      args:
+        DOMAIN: ${DOMAIN:?put DOMAIN=yourname.duckdns.org in deploy/.env}
+    image: tracewise-prod-web
+    environment:
+      DOMAIN: ${DOMAIN:?put DOMAIN=yourname.duckdns.org in deploy/.env}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      # The HTTPS certificate lives here: keep it, or Caddy asks for a new one on every start
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      api:
+        condition: service_healthy
+    logging: *logging
+    restart: unless-stopped
+
+volumes:
+  redis-data:
+  caddy-data:
+  caddy-config:
