@@ -1,7 +1,8 @@
-import { useState, type FormEvent } from "react";
-import { Button, ErrorBox } from "./ui";
+import { CircleCheck } from "lucide-react";
+import { useEffect, useState, type FormEvent } from "react";
+import { Button, ErrorBox, Field, IconTile } from "./ui";
 import { api, toApiError, type ApiError } from "../lib/api";
-import { inputClass, labelClass } from "../lib/styles";
+import { inputClass } from "../lib/styles";
 import type { Issue } from "../lib/types";
 
 /**
@@ -44,71 +45,87 @@ export function ResolveDialog({
     }
   }
 
+  // Esc closes the dialog
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
   return (
-    <div className="fixed inset-0 z-10 flex overflow-y-auto bg-slate-900/40 p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex animate-fade-in overflow-y-auto bg-black/50 p-4 backdrop-blur-[2px]" onClick={onClose}>
       <form
         onSubmit={submit}
         onClick={(e) => e.stopPropagation()}
-        className="m-auto w-full max-w-lg space-y-4 rounded-lg bg-white p-5 shadow-xl"
+        className="m-auto w-full max-w-lg animate-pop-in overflow-hidden rounded-xl border border-border bg-card shadow-2xl"
         role="dialog"
         aria-modal="true"
         aria-labelledby="resolve-title"
       >
-        <div>
-          <h2 id="resolve-title" className="text-base font-semibold text-slate-900">
-            Resolve issue
-          </h2>
-          <p className="mt-1 truncate text-sm text-slate-500">{issue.title}</p>
-        </div>
-        <div>
-          <label className={labelClass} htmlFor="note">
-            How was it fixed? <span className="text-red-600">*</span>
-          </label>
-          <textarea
-            id="note"
-            className={`${inputClass} min-h-24`}
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-            required
-            minLength={3}
-            maxLength={2000}
-            placeholder="e.g. applyCoupon now checks that the coupon exists before reading its discount"
-            autoFocus
-          />
-          <p className="mt-1 text-xs text-slate-500">Shown if this error comes back, and used to explain similar errors later.</p>
-        </div>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div>
-            <label className={labelClass} htmlFor="link">
-              Commit or PR link
-            </label>
-            <input id="link" type="url" className={inputClass} value={link} onChange={(e) => setLink(e.target.value)} placeholder="https://…" />
+        <div className="flex items-start gap-4 border-b border-border/60 px-5 py-4">
+          <IconTile icon={CircleCheck} tone="success" />
+          <div className="min-w-0">
+            <h2 id="resolve-title" className="text-base font-semibold text-foreground">
+              Resolve issue
+            </h2>
+            <p className="mt-0.5 truncate text-sm text-muted-foreground">{issue.title}</p>
           </div>
-          <div>
-            <label className={labelClass} htmlFor="release">
-              Fixed in release
-            </label>
-            <input
-              id="release"
-              className={inputClass}
-              value={fixedInRelease}
-              onChange={(e) => setFixedInRelease(e.target.value)}
-              list="known-releases"
-              placeholder="e.g. shop@1.0.1"
+        </div>
+
+        <div className="space-y-4 px-5 py-5">
+          <Field
+            label={
+              <>
+                How was it fixed? <span className="text-danger">*</span>
+              </>
+            }
+            htmlFor="note"
+            hint="Shown if this error comes back, and used to explain similar errors later."
+          >
+            <textarea
+              id="note"
+              className={`${inputClass} min-h-24`}
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              required
+              minLength={3}
+              maxLength={2000}
+              placeholder="e.g. the handler now checks the record exists before reading it"
+              autoFocus
             />
-            <datalist id="known-releases">
-              {issue.releases.map((r) => (
-                <option key={r} value={r} />
-              ))}
-            </datalist>
+          </Field>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Commit or PR link" htmlFor="link">
+              <input id="link" type="url" className={inputClass} value={link} onChange={(e) => setLink(e.target.value)} placeholder="https://…" />
+            </Field>
+            <Field label="Fixed in release" htmlFor="release">
+              <input
+                id="release"
+                className={inputClass}
+                value={fixedInRelease}
+                onChange={(e) => setFixedInRelease(e.target.value)}
+                list="known-releases"
+                placeholder="e.g. shop@1.0.1"
+              />
+              <datalist id="known-releases">
+                {issue.releases.map((r) => (
+                  <option key={r} value={r} />
+                ))}
+              </datalist>
+            </Field>
           </div>
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            With a release set, events from older releases still arriving later will not reopen the issue; the same error in a newer release reopens it as a regression.
+          </p>
+          <ErrorBox error={error} />
         </div>
-        <p className="text-xs text-slate-500">
-          With a release set, events from older releases still arriving later will not reopen the issue; the same error in a newer release reopens it as a regression.
-        </p>
-        <ErrorBox error={error} />
-        <div className="flex justify-end gap-2">
-          <Button onClick={onClose}>Cancel</Button>
+
+        <div className="flex justify-end gap-2 border-t border-border/60 bg-muted/40 px-5 py-3">
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
           <Button type="submit" variant="primary" disabled={busy || note.trim().length < 3}>
             Resolve
           </Button>

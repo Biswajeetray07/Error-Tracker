@@ -1,30 +1,55 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Badge, Button, Card, CodeBlock, CopyButton, ErrorBox } from "../components/ui";
+import { GitBranch, Globe } from "lucide-react";
+import { useSearchParams } from "react-router";
+import { SetupSnippet } from "../components/SetupSnippet";
+import { KeyRow } from "../components/KeyRow";
+import { Badge, Button, Card, ErrorBox, Field, LearnMore, Notice, PageHeader, TabBar } from "../components/ui";
 import { api, toApiError, type ApiError } from "../lib/api";
 import { dateTime, plural } from "../lib/format";
 import { useProject } from "../lib/project-outlet";
-import { inputClass, labelClass } from "../lib/styles";
+import { inputClass } from "../lib/styles";
 import type { CodeIndex, GitHubConnection, KnowledgeFile, KnowledgeUse } from "../lib/types";
 import { useApi } from "../lib/useApi";
 import { GITHUB_PROJECT_KEY } from "./GitHubCallbackPage";
 
-/** Where apps send their errors (shown in the setup snippets) */
-const INGEST_URL: string = import.meta.env.VITE_TRACEWISE_ENDPOINT ?? "http://localhost:4000";
+const TABS = [
+  { value: "connect", label: "Connect" },
+  { value: "alerts", label: "Alerts" },
+  { value: "agent", label: "AI agent" },
+  { value: "general", label: "General" },
+] as const;
+type Tab = (typeof TABS)[number]["value"];
 
+/** Project settings in four tabs (?tab=), each a narrow column of cards */
 export function SettingsPage() {
   const { project, reloadProject } = useProject();
   const base = `/api/dashboard/projects/${project.id}`;
+  const [params, setParams] = useSearchParams();
+  const asked = params.get("tab");
+  const tab: Tab = TABS.some((t) => t.value === asked) ? (asked as Tab) : "connect";
 
+  const connectedViaApp = project.github?.viaApp === true;
   return (
-    <div className="grid gap-5 lg:grid-cols-2">
-      <div className="space-y-5">
-        <ApiKeyCard apiKey={project.apiKey} base={base} onRotated={reloadProject} />
-        <AlertsCard webhook={project.alertWebhookUrl} base={base} onSaved={reloadProject} />
-        <RenameCard name={project.name} base={base} onSaved={reloadProject} />
-      </div>
-      <div className="space-y-5">
-        <SetupCard apiKey={project.apiKey} />
-        <GitHubCard projectId={project.id} github={project.github} codeIndex={project.codeIndex} base={base} onSaved={reloadProject} />
+    <div className="animate-rise">
+      <PageHeader eyebrow={project.name} title="Settings" />
+      <TabBar label="Settings" value={tab} tabs={[...TABS]} onChange={(t) => setParams(t === "connect" ? {} : { tab: t }, { replace: true })} />
+
+      <div key={tab} className="mt-8 max-w-3xl animate-fade-in space-y-6">
+        {tab === "connect" && (
+          <>
+            <SetupSnippet serverKey={project.apiKey} browserKey={project.browserKey} />
+            <KeysCard serverKey={project.apiKey} browserKey={project.browserKey} base={base} onRotated={reloadProject} />
+            <OriginsCard origins={project.allowedOrigins} base={base} onSaved={reloadProject} />
+          </>
+        )}
+        {tab === "alerts" && <AlertsCard webhook={project.alertWebhookUrl} base={base} onSaved={reloadProject} />}
+        {tab === "agent" && (
+          <>
+            <GitHubCard projectId={project.id} github={project.github} base={base} onSaved={reloadProject} />
+            {connectedViaApp && <KnowledgeCard index={project.codeIndex} base={base} onChanged={reloadProject} />}
+          </>
+        )}
+        {tab === "general" && <RenameCard name={project.name} base={base} onSaved={reloadProject} />}
       </div>
     </div>
   );
@@ -34,13 +59,11 @@ export function SettingsPage() {
 function GitHubCard({
   projectId,
   github,
-  codeIndex,
   base,
   onSaved,
 }: {
   projectId: string;
   github: GitHubConnection | null;
-  codeIndex: CodeIndex | null;
   base: string;
   onSaved: () => void;
 }) {
@@ -86,107 +109,117 @@ function GitHubCard({
 
   const connectedViaApp = github?.viaApp === true;
   return (
-    <Card title="GitHub repository (AI fix agent)">
-      <div className="space-y-3">
-        <p className="text-sm text-slate-600">
-          Only needed for <strong>"Fix the error"</strong>: the agent reads your code, makes the fix on a new branch and opens a pull request.
-          It never merges and never touches your main branch. Error tracking works without this.
-        </p>
+    <form onSubmit={save}>
+      <Card
+        title="GitHub repository"
+        description={
+          <>
+            Where “Fix the error” works. It never merges. <LearnMore section="fix-agent" />
+          </>
+        }
+        actions={
+          connectedViaApp && (
+            <Badge className="bg-success/10 text-success ring-success/30">
+              <span className="h-1.5 w-1.5 rounded-full bg-success" aria-hidden />
+              Connected
+            </Badge>
+          )
+        }
+        footer={{
+          hint: connectedViaApp ? "No token is stored." : "Error tracking works without this.",
+          actions: (
+            <>
+              {github && (
+                <Button variant="danger" disabled={busy} onClick={disconnect}>
+                  Disconnect
+                </Button>
+              )}
+              {appEnabled && (
+                <Button variant={connectedViaApp ? "secondary" : "primary"} disabled={busy} onClick={connectWithGitHub}>
+                  {connectedViaApp ? "Connect another repository" : "Connect with GitHub"}
+                </Button>
+              )}
+              {connectedViaApp && (
+                <>
+                  <Button disabled={busy} onClick={() => void run(() => api(`${base}/github/check`, { method: "POST" }))}>
+                    Check again
+                  </Button>
+                  <Button type="submit" variant="primary" disabled={busy}>
+                    {busy ? "Checking…" : "Save and check"}
+                  </Button>
+                </>
+              )}
+            </>
+          ),
+        }}
+      >
+        <div className="space-y-4">
+          {appEnabled === false && (
+            <Notice tone="warning" title="Connect with GitHub is not set up on this server">
+              Add the <code className="font-mono">GITHUB_APP_*</code> values to <code className="font-mono">backend/.env</code> (see docs/github-app.md) and
+              restart the API and the worker.
+            </Notice>
+          )}
+          <ErrorBox error={app.error} />
 
-        {appEnabled === false && (
-          <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
-            Connect with GitHub is not set up on this server: add the <code className="font-mono">GITHUB_APP_*</code> values to{" "}
-            <code className="font-mono">backend/.env</code> (see docs/github-app.md) and restart the API and the worker.
-          </p>
-        )}
-        <ErrorBox error={app.error} />
+          {github && !connectedViaApp && (
+            <Notice tone="warning" title={`${github.repo} was connected with a token`}>
+              Tracewise no longer uses tokens. Click <strong>Connect with GitHub</strong> to connect it again.
+            </Notice>
+          )}
 
-        {github && !connectedViaApp && (
-          <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
-            <strong>{github.repo}</strong> was connected with a token, which Tracewise no longer uses. Click <strong>Connect with GitHub</strong> to
-            connect it again.
-          </p>
-        )}
-
-        {connectedViaApp && (
-          <p className="text-sm text-slate-700">
-            <strong>{github.repo}</strong>, connected with GitHub (the Tracewise app). No token is stored: GitHub gives the agent a 1-hour key when it
-            needs one.
-          </p>
-        )}
-        {!github && appEnabled && (
-          <p className="text-sm text-slate-700">Sign in with GitHub, install Tracewise on your repository and pick it. No token to create or copy.</p>
-        )}
-
-        {appEnabled && (
-          <Button variant={connectedViaApp ? "secondary" : "primary"} disabled={busy} onClick={connectWithGitHub}>
-            {connectedViaApp ? "Connect another repository with GitHub" : "Connect with GitHub"}
-          </Button>
-        )}
-
-        {connectedViaApp && (
-          <form onSubmit={save} className="space-y-3 border-t border-slate-100 pt-3">
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div>
-                <label className={labelClass} htmlFor="gh-branch">
-                  Main branch
-                </label>
-                <input id="gh-branch" className={inputClass} value={branch} onChange={(e) => setBranch(e.target.value)} required />
+          {connectedViaApp && (
+            <>
+              <div className="flex items-center gap-3 rounded-xl border border-border bg-muted/40 px-4 py-3">
+                <GitBranch className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+                <span className="min-w-0 truncate font-mono text-sm text-foreground">{github.repo}</span>
               </div>
-              <div>
-                <label className={labelClass} htmlFor="gh-root">
-                  Root folder of the app
-                </label>
-                <input id="gh-root" className={inputClass} value={rootDir} onChange={(e) => setRootDir(e.target.value)} placeholder="/ or e.g. apps/shop" />
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label="Main branch" htmlFor="gh-branch">
+                  <input id="gh-branch" className={inputClass} value={branch} onChange={(e) => setBranch(e.target.value)} required />
+                </Field>
+                <Field label="App folder" htmlFor="gh-root">
+                  <input id="gh-root" className={inputClass} value={rootDir} onChange={(e) => setRootDir(e.target.value)} placeholder="/ or apps/shop" />
+                </Field>
               </div>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <Button type="submit" variant="primary" disabled={busy}>
-                {busy ? "Checking…" : "Save and check"}
-              </Button>
-              <Button disabled={busy} onClick={() => void run(() => api(`${base}/github/check`, { method: "POST" }))}>
-                Check again
-              </Button>
-            </div>
-          </form>
-        )}
+            </>
+          )}
+          {!github && appEnabled === null && <p className="text-sm text-muted-foreground">Checking…</p>}
+          {!github && appEnabled && <p className="text-sm text-muted-foreground">No repository yet. You pick one on GitHub; there is no token to copy.</p>}
 
-        {github && (
-          <div>
-            <Button variant="danger" disabled={busy} onClick={disconnect}>
-              Disconnect
-            </Button>
-          </div>
-        )}
-        <ErrorBox error={error} />
+          <ErrorBox error={error} />
 
-        {connectedViaApp && github.check && (
-          <div className={`rounded-md border px-3 py-2 ${github.check.ok ? "border-emerald-200 bg-emerald-50" : "border-amber-200 bg-amber-50"}`}>
-            <p className="mb-1 text-sm font-medium text-slate-900">
-              {github.check.ok ? "Ready for the fix agent" : "Not ready yet: fix the items marked ✗"}
-              {github.check.checkedAt && <span className="font-normal text-slate-500"> · checked {dateTime(github.check.checkedAt)}</span>}
-            </p>
-            <ul className="space-y-0.5 text-sm">
-              {github.check.items.map((item) => (
-                <li key={item.name} className="flex gap-2">
-                  <span className={item.ok ? "text-emerald-700" : "text-red-700"}>{item.ok ? "✓" : "✗"}</span>
-                  <span>
-                    <span className="font-medium text-slate-800">{item.name}</span>
-                    <span className="text-slate-600">: {item.detail}</span>
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-      </div>
-      {connectedViaApp && <KnowledgeSection index={codeIndex} base={base} onChanged={onSaved} />}
-    </Card>
+          {connectedViaApp && github.check && (
+            <Notice
+              tone={github.check.ok ? "success" : "warning"}
+              title={
+                <>
+                  {github.check.ok ? "Ready for the fix agent" : "Not ready yet: fix the items marked ✗"}
+                  {github.check.checkedAt && <span className="font-normal text-muted-foreground"> · checked {dateTime(github.check.checkedAt)}</span>}
+                </>
+              }
+            >
+              <ul className="space-y-1">
+                {github.check.items.map((item) => (
+                  <li key={item.name} className="flex gap-2">
+                    <span className={item.ok ? "text-success" : "text-danger"}>{item.ok ? "✓" : "✗"}</span>
+                    <span>
+                      <span className="font-medium text-foreground">{item.name}</span>
+                      <span className="text-muted-foreground">: {item.detail}</span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </Notice>
+          )}
+        </div>
+      </Card>
+    </form>
   );
 }
 
 /** What the fix agent knows about the repo's code (Phase 12b): built from GitHub, cached by file content */
-function KnowledgeSection({ index, base, onChanged }: { index: CodeIndex | null; base: string; onChanged: () => void }) {
+function KnowledgeCard({ index, base, onChanged }: { index: CodeIndex | null; base: string; onChanged: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
   const [showFiles, setShowFiles] = useState(false);
@@ -219,62 +252,82 @@ function KnowledgeSection({ index, base, onChanged }: { index: CodeIndex | null;
   const appFiles = index ? index.files - index.testFiles : 0;
   const last = index?.lastBuild;
   return (
-    <div className="mt-4 space-y-2 border-t border-slate-100 pt-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold text-slate-900">What the agent knows about your code</h3>
-        <div className="flex gap-2">
-          {index?.builtAt && (
-            <Button variant="ghost" onClick={() => setShowFiles((v) => !v)}>
-              {showFiles ? "Hide files" : "Show files"}
+    <Card
+      title="What the agent knows about your code"
+      description="Built from your repository. Only changed files are read again."
+      footer={{
+        hint: index?.builtAt ? `From commit ${index.commit?.slice(0, 7) ?? "?"} on ${index.branch ?? "?"} · ${dateTime(index.builtAt)}` : undefined,
+        actions: (
+          <>
+            {index?.builtAt && (
+              <Button variant="ghost" onClick={() => setShowFiles((v) => !v)}>
+                {showFiles ? "Hide files" : "Show files"}
+              </Button>
+            )}
+            <Button disabled={busy || running} onClick={() => void rebuild()}>
+              {running ? "Building…" : index ? "Rebuild" : "Build"}
             </Button>
-          )}
-          <Button disabled={busy || running} onClick={() => void rebuild()}>
-            {running ? "Building…" : index ? "Rebuild" : "Build"}
-          </Button>
-        </div>
+          </>
+        ),
+      }}
+    >
+      <div className="space-y-4">
+        {!index && <p className="text-sm text-muted-foreground">Not built yet. It builds by itself once the check passes.</p>}
+        {index && running && (
+          <Notice tone="brand" title={index.status === "queued" ? "Queued" : "Building"}>
+            {index.progress ?? "…"}
+          </Notice>
+        )}
+        {index?.status === "failed" && <Notice tone="danger" title="The last build failed">{index.error}</Notice>}
+
+        {index?.builtAt && (
+          <>
+            <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-border bg-border sm:grid-cols-4">
+              {[
+                ["App files", appFiles],
+                ["Test files", index.testFiles],
+                ["Functions & types", index.symbols],
+                ["Searchable parts", index.chunks],
+              ].map(([label, value]) => (
+                <div key={label} className="bg-card px-4 py-3.5">
+                  <dt className="text-xs text-muted-foreground">{label}</dt>
+                  <dd className="mt-1.5 text-2xl font-semibold tracking-tight tabular-nums text-foreground">{Number(value).toLocaleString()}</dd>
+                </div>
+              ))}
+            </dl>
+            <div className="space-y-1 text-sm text-muted-foreground">
+              <p>
+                {index.summaries}/{appFiles} files summarised.
+                {last && (
+                  <>
+                    {" "}
+                    Last build:{" "}
+                    {last.fetched + last.summarised + last.embedded === 0
+                      ? "nothing had changed, everything was reused."
+                      : `read ${plural(last.fetched, "changed file")}, wrote ${last.summarised} ${last.summarised === 1 ? "summary" : "summaries"}, indexed ${plural(last.embedded, "function")}.`}
+                  </>
+                )}
+              </p>
+              <p className={index.rulesFound ? "text-success" : ""}>
+                {index.rulesFound ? "✓ TRACEWISE.md found: the agent follows your rules" : "No TRACEWISE.md (optional: your rules for the agent)"}
+              </p>
+            </div>
+          </>
+        )}
+
+        {index && index.warnings.length > 0 && (
+          <Notice tone="warning" title="Warnings">
+            <ul className="list-disc space-y-0.5 pl-5">
+              {index.warnings.map((w) => (
+                <li key={w}>{w}</li>
+              ))}
+            </ul>
+          </Notice>
+        )}
+        <ErrorBox error={error ?? filesError} />
+        {showFiles && data && <KnowledgeFiles files={data.files} />}
       </div>
-
-      {!index && <p className="text-sm text-slate-600">Not built yet. It is built automatically when the connection check passes, or with Build.</p>}
-      {index && running && (
-        <p className="text-sm text-indigo-700">
-          {index.status === "queued" ? "Queued" : "Building"}: {index.progress ?? "…"}
-        </p>
-      )}
-      {index?.status === "failed" && <p className="text-sm text-red-700">The last build failed: {index.error}</p>}
-
-      {index?.builtAt && (
-        <div className="space-y-0.5 text-sm text-slate-700">
-          <p>
-            From commit <code className="font-mono">{index.commit?.slice(0, 7)}</code> on {index.branch} · {dateTime(index.builtAt)}
-          </p>
-          <p>
-            {plural(appFiles, "app file")} and {plural(index.testFiles, "test file")} · {index.symbols} functions, types and constants mapped ·{" "}
-            {index.summaries}/{appFiles} files summarised · {index.chunks} searchable
-          </p>
-          {last && (
-            <p className="text-slate-500">
-              Last build:{" "}
-              {last.fetched + last.summarised + last.embedded === 0
-                ? "nothing had changed, everything was reused"
-                : `read ${plural(last.fetched, "changed file")}, wrote ${last.summarised} ${last.summarised === 1 ? "summary" : "summaries"}, indexed ${plural(last.embedded, "function")}`}
-            </p>
-          )}
-          <p className={index.rulesFound ? "text-emerald-700" : "text-slate-500"}>
-            {index.rulesFound ? "✓ TRACEWISE.md found: the agent follows your rules" : "No TRACEWISE.md in the root folder (optional: your rules for the agent)"}
-          </p>
-        </div>
-      )}
-
-      {index && index.warnings.length > 0 && (
-        <ul className="list-disc space-y-0.5 rounded-md border border-amber-200 bg-amber-50 py-2 pr-3 pl-7 text-sm text-amber-800">
-          {index.warnings.map((w) => (
-            <li key={w}>{w}</li>
-          ))}
-        </ul>
-      )}
-      <ErrorBox error={error ?? filesError} />
-      {showFiles && data && <KnowledgeFiles files={data.files} />}
-    </div>
+    </Card>
   );
 }
 
@@ -287,40 +340,40 @@ function usedByText(uses: KnowledgeUse[]): string {
 
 function KnowledgeFiles({ files }: { files: KnowledgeFile[] }) {
   return (
-    <ul className="divide-y divide-slate-100 rounded-md border border-slate-200">
+    <ul className="divide-y divide-border/60 rounded-lg border border-border">
       {files.map((f) => (
         <li key={f.path}>
           <details className="px-3 py-2">
             <summary className="flex cursor-pointer items-center gap-2 text-sm">
-              <code className="font-mono text-slate-800">{f.path}</code>
+              <code className="font-mono text-foreground">{f.path}</code>
               {f.isTest && <Badge>test</Badge>}
-              <span className="ml-auto text-xs text-slate-500">{plural(f.lines, "line")}</span>
+              <span className="ml-auto text-xs text-muted-foreground">{plural(f.lines, "line")}</span>
             </summary>
             <div className="mt-2 space-y-2 text-sm">
               {f.summary ? (
-                <p className="text-slate-700">
+                <p className="text-foreground/80">
                   {f.summary}
-                  {f.summaryOutdated && <span className="text-amber-700"> (written for an older version of the file)</span>}
+                  {f.summaryOutdated && <span className="text-warning"> (written for an older version of the file)</span>}
                 </p>
               ) : (
-                !f.isTest && <p className="text-slate-500">No summary yet.</p>
+                !f.isTest && <p className="text-muted-foreground">No summary yet.</p>
               )}
-              {f.parseError && <p className="text-red-700">Could not read the code: {f.parseError}</p>}
+              {f.parseError && <p className="text-danger">Could not read the code: {f.parseError}</p>}
               {f.symbols.length > 0 && (
                 <ul className="space-y-1">
                   {f.symbols.map((s) => (
                     <li key={`${s.name}:${s.line}`}>
-                      <code className="font-mono text-xs text-slate-900">{s.name}</code>{" "}
-                      <span className="text-xs text-slate-500">
+                      <code className="font-mono text-xs text-foreground">{s.name}</code>{" "}
+                      <span className="text-xs text-muted-foreground">
                         {s.kind}, line {s.line}
                         {s.exported ? ", exported" : ""}
                       </span>
-                      {s.usedBy.length > 0 && <div className="ml-4 text-xs text-slate-600">used by {usedByText(s.usedBy)}</div>}
+                      {s.usedBy.length > 0 && <div className="ml-4 text-xs text-muted-foreground">used by {usedByText(s.usedBy)}</div>}
                     </li>
                   ))}
                 </ul>
               )}
-              {f.testedBy.length > 0 && <p className="text-xs text-slate-600">Tested by {f.testedBy.join(", ")}</p>}
+              {f.testedBy.length > 0 && <p className="text-xs text-muted-foreground">Tested by {f.testedBy.join(", ")}</p>}
             </div>
           </details>
         </li>
@@ -329,37 +382,128 @@ function KnowledgeFiles({ files }: { files: KnowledgeFile[] }) {
   );
 }
 
-function ApiKeyCard({ apiKey, base, onRotated }: { apiKey: string; base: string; onRotated: () => void }) {
-  const [shown, setShown] = useState(false);
+/** Both keys: copy, show (the secret one), rotate each on its own */
+function KeysCard({ serverKey, browserKey, base, onRotated }: { serverKey: string; browserKey: string; base: string; onRotated: () => void }) {
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
 
-  async function rotate() {
-    if (!window.confirm("Create a new API key? The current key stops working immediately, so update your apps right after.")) return;
+  async function rotate(key: "server" | "browser") {
+    const where = key === "server" ? "your servers' .env" : "your web pages";
+    if (!window.confirm(`Make a new ${key} key? The current one stops working at once: update ${where} right after.`)) return;
+    setBusy(true);
     setError(null);
     try {
-      await api(`${base}/rotate-key`, { method: "POST" });
+      await api(`${base}/rotate-key`, { method: "POST", body: { key } });
       onRotated();
     } catch (err) {
       setError(toApiError(err));
+    } finally {
+      setBusy(false);
     }
   }
 
+  const rotateButton = (key: "server" | "browser") => (
+    <Button variant="ghost" disabled={busy} onClick={() => void rotate(key)} title="The old key stops working at once">
+      Rotate
+    </Button>
+  );
+
   return (
-    <Card title="API key">
-      <p className="mb-3 text-sm text-slate-600">
-        Your apps send errors and logs with this key. It is <strong>write-only</strong>: it cannot read anything, so it is safe inside a web page.
-      </p>
-      <div className="flex flex-wrap items-center gap-2">
-        <code className="min-w-0 flex-1 truncate rounded-md bg-slate-100 px-3 py-2 font-mono text-sm text-slate-800">
-          {shown ? apiKey : `${apiKey.slice(0, 6)}${"•".repeat(24)}${apiKey.slice(-4)}`}
-        </code>
-        <Button onClick={() => setShown(!shown)}>{shown ? "Hide" : "Show"}</Button>
-        <CopyButton text={apiKey} />
-        <Button variant="danger" onClick={() => void rotate()}>
-          Rotate
-        </Button>
+    <Card title="API keys" description="Both are write-only: they send errors and read nothing.">
+      <div className="space-y-6">
+        <KeyRow
+          label="Server key"
+          tag="Secret · Node.js"
+          value={serverKey}
+          secret
+          hint="In your server's .env. Refused when sent from a web page."
+          action={rotateButton("server")}
+        />
+        <div className="border-t border-border/60" />
+        <KeyRow
+          label="Browser key"
+          tag="Public · web pages"
+          value={browserKey}
+          hint="In your web pages. Works only from the sites below."
+          action={rotateButton("browser")}
+        />
+        <ErrorBox error={error} />
       </div>
-      <div className="mt-3">
+    </Card>
+  );
+}
+
+/** The sites allowed to use the browser key. Every add or remove is saved at once. */
+function OriginsCard({ origins, base, onSaved }: { origins: string[]; base: string; onSaved: () => void }) {
+  const [value, setValue] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<ApiError | null>(null);
+
+  async function save(next: string[]) {
+    setBusy(true);
+    setError(null);
+    try {
+      await api(base, { method: "PATCH", body: { allowedOrigins: next } });
+      setValue("");
+      onSaved();
+    } catch (err) {
+      setError(toApiError(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const add = (e: FormEvent) => {
+    e.preventDefault();
+    if (value.trim()) void save([...origins, value.trim()]);
+  };
+
+  return (
+    <Card
+      title="Allowed sites"
+      description={
+        <>
+          Where the browser key works. Other sites get refused. <LearnMore section="browser" />
+        </>
+      }
+    >
+      <div className="space-y-4">
+        {origins.length === 0 ? (
+          <Notice tone="warning" title="Any website can use your browser key">
+            Add the sites your app runs on, such as https://myshop.com and http://localhost:5173.
+          </Notice>
+        ) : (
+          <ul className="divide-y divide-border/60 rounded-xl border border-border">
+            {origins.map((origin) => (
+              <li key={origin} className="flex items-center justify-between gap-3 px-4 py-2.5">
+                <span className="flex min-w-0 items-center gap-2.5">
+                  <Globe className="h-4 w-4 shrink-0 text-faint" aria-hidden />
+                  <span className="truncate font-mono text-[13px] text-foreground">{origin}</span>
+                </span>
+                <Button
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={() => void save(origins.filter((o) => o !== origin))}
+                  aria-label={`Remove ${origin}`}
+                >
+                  Remove
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <form onSubmit={add} className="flex flex-col gap-2 sm:flex-row">
+          <input
+            className={inputClass}
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            placeholder="https://myshop.com"
+            aria-label="Site to allow"
+          />
+          <Button type="submit" variant="primary" disabled={busy || !value.trim()}>
+            Add site
+          </Button>
+        </form>
         <ErrorBox error={error} />
       </div>
     </Card>
@@ -395,15 +539,33 @@ function AlertsCard({ webhook, base, onSaved }: { webhook: string | null; base: 
   };
 
   return (
-    <Card title="Alerts">
-      <form onSubmit={save} className="space-y-3">
-        <p className="text-sm text-slate-600">
-          One message when a <strong>new issue</strong> appears, and one when a resolved issue <strong>comes back</strong>. Never one per event.
-        </p>
-        <div>
-          <label className={labelClass} htmlFor="webhook">
-            Webhook URL (Discord, Slack or any URL that accepts JSON)
-          </label>
+    <form onSubmit={save}>
+      <Card
+        title="Alerts"
+        description={
+          <>
+            One message per new issue, and one when a resolved issue comes back. <LearnMore section="alerts" />
+          </>
+        }
+        footer={{
+          hint: message ? <span className="text-success">{message}</span> : "Discord, Slack, or any URL that takes JSON.",
+          actions: (
+            <>
+              <Button
+                disabled={busy || !webhook}
+                onClick={() => void run(() => api(`${base}/alerts/test`, { method: "POST" }), "Test alert sent. Check your channel.")}
+                title={webhook ? undefined : "Save a webhook first"}
+              >
+                Send test alert
+              </Button>
+              <Button type="submit" variant="primary" disabled={busy || url.trim() === (webhook ?? "")}>
+                Save
+              </Button>
+            </>
+          ),
+        }}
+      >
+        <Field label="Webhook URL" htmlFor="webhook">
           <input
             id="webhook"
             type="url"
@@ -412,23 +574,14 @@ function AlertsCard({ webhook, base, onSaved }: { webhook: string | null; base: 
             onChange={(e) => setUrl(e.target.value)}
             placeholder="https://discord.com/api/webhooks/…"
           />
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Button type="submit" variant="primary" disabled={busy || url.trim() === (webhook ?? "")}>
-            Save
-          </Button>
-          <Button
-            disabled={busy || !webhook}
-            onClick={() => void run(() => api(`${base}/alerts/test`, { method: "POST" }), "Test alert sent. Check your channel.")}
-            title={webhook ? undefined : "Save a webhook first"}
-          >
-            Send test alert
-          </Button>
-        </div>
-        {message && <p className="text-sm text-emerald-700">{message}</p>}
-        <ErrorBox error={error} />
-      </form>
-    </Card>
+        </Field>
+        {error && (
+          <div className="mt-4">
+            <ErrorBox error={error} />
+          </div>
+        )}
+      </Card>
+    </form>
   );
 }
 
@@ -448,73 +601,25 @@ function RenameCard({ name, base, onSaved }: { name: string; base: string; onSav
   }
 
   return (
-    <Card title="Project name">
-      <form onSubmit={save} className="flex gap-2">
-        <input className={inputClass} value={value} onChange={(e) => setValue(e.target.value)} required maxLength={100} aria-label="Project name" />
-        <Button type="submit" disabled={value.trim() === name || !value.trim()}>
-          Rename
-        </Button>
-      </form>
-      <div className="mt-3">
-        <ErrorBox error={error} />
-      </div>
-    </Card>
-  );
-}
-
-function SetupCard({ apiKey }: { apiKey: string }) {
-  const [tab, setTab] = useState<"node" | "browser">("node");
-  const tabClass = (active: boolean) =>
-    `rounded px-2.5 py-1 text-xs font-medium ${active ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"}`;
-
-  const node = `// npm install tracewise-sdk
-import express from "express";
-import Tracewise from "tracewise-sdk";
-
-Tracewise.init({
-  apiKey: "${apiKey}",
-  endpoint: "${INGEST_URL}",
-  service: "api",            // name of this service
-  release: "my-app@1.0.0",   // version of this code
-});
-
-const app = express();
-app.use(express.json());
-app.use(Tracewise.requestHandler()); // request IDs across services
-// ... your routes ...
-app.use(Tracewise.errorHandler());   // report route errors`;
-
-  const browser = `// npm install tracewise-sdk
-import Tracewise from "tracewise-sdk/browser";
-
-Tracewise.init({
-  apiKey: "${apiKey}",
-  endpoint: "${INGEST_URL}",
-  release: "my-web@1.0.0",
-  // Calls to these get x-request-id, linking browser errors to backend logs
-  propagateTo: [window.location.origin],
-});`;
-
-  return (
-    <Card
-      title="Connect your app"
-      actions={
-        <div className="inline-flex rounded-md bg-slate-100 p-0.5">
-          <button type="button" className={tabClass(tab === "node")} onClick={() => setTab("node")}>
-            Node.js
-          </button>
-          <button type="button" className={tabClass(tab === "browser")} onClick={() => setTab("browser")}>
-            Browser
-          </button>
-        </div>
-      }
-    >
-      <p className="mb-3 text-sm text-slate-600">
-        {tab === "node"
-          ? "Crashes, unhandled rejections and console logs are sent automatically. Calls to your other services carry the request ID."
-          : "Errors and unhandled rejections are sent with the clicks, page changes, network calls and console output that came before them."}
-      </p>
-      <CodeBlock code={tab === "node" ? node : browser} />
-    </Card>
+    <form onSubmit={save}>
+      <Card
+        title="Project name"
+        description="Shown in the dashboard and in alerts."
+        footer={{
+          actions: (
+            <Button type="submit" variant="primary" disabled={value.trim() === name || !value.trim()}>
+              Save
+            </Button>
+          ),
+        }}
+      >
+        <input id="project-name" aria-label="Project name" className={inputClass} value={value} onChange={(e) => setValue(e.target.value)} required maxLength={100} />
+        {error && (
+          <div className="mt-4">
+            <ErrorBox error={error} />
+          </div>
+        )}
+      </Card>
+    </form>
   );
 }

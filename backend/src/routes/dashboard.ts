@@ -1,7 +1,8 @@
 import { Router, type Response } from "express";
+import { Types } from "mongoose";
 import { z } from "zod";
 import { requireAuth, requireProjectOwner } from "../middleware/require-auth.js";
-import { forgetApiKey } from "../middleware/api-key-auth.js";
+import { forgetProject } from "../middleware/api-key-auth.js";
 import {
   AlertModel,
   CodeFileModel,
@@ -11,6 +12,7 @@ import {
   IssueModel,
   ProjectModel,
   generateApiKey,
+  generateBrowserKey,
   type CodeFileDoc,
   type Fix,
 } from "../models/index.js";
@@ -104,6 +106,8 @@ function projectView(p: {
   _id: { toString(): string };
   name: string;
   apiKey: string;
+  browserKey?: string | null;
+  allowedOrigins?: string[] | null;
   alertWebhookUrl?: string | null;
   github?: GitHubSettingsDoc | null;
   codeIndex?: CodeIndexDoc | null;
@@ -112,7 +116,11 @@ function projectView(p: {
   return {
     id: p._id.toString(),
     name: p.name,
+    /** The server key (secret, Node.js) */
     apiKey: p.apiKey,
+    /** The browser key (public, web pages); "" only until the API's start-up gives old projects one */
+    browserKey: p.browserKey ?? "",
+    allowedOrigins: p.allowedOrigins ?? [],
     alertWebhookUrl: p.alertWebhookUrl ?? null,
     // Built field by field
     github: p.github
@@ -195,30 +203,85 @@ dashboardRouter.post("/projects", async (req, res) => {
 const projectRouter = Router({ mergeParams: true });
 dashboardRouter.use("/projects/:projectId", requireProjectOwner, projectRouter);
 
+const EventStatsQuery = z.object({
+  days: z.coerce.number().int().min(1).max(90).default(14),
+  issueId: z.string().regex(/^[0-9a-f]{24}$/i).optional(),
+});
+
+// GET /projects/:projectId/stats/events?days=14&issueId= -> errors per day (UTC), oldest first,
+// days without errors included as 0. Read-only; for the dashboard's "errors over time" charts.
+projectRouter.get("/stats/events", async (req, res) => {
+  const parsed = EventStatsQuery.safeParse(req.query);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid query", issues: formatIssues(parsed.error) });
+    return;
+  }
+  const { days, issueId } = parsed.data;
+  const today = new Date();
+  today.setUTCHours(0, 0, 0, 0);
+  const since = new Date(today.getTime() - (days - 1) * 24 * 3600_000);
+
+  const rows = await EventModel.aggregate<{ _id: string; n: number }>([
+    {
+      $match: {
+        projectId: new Types.ObjectId(req.projectId!),
+        ...(issueId ? { issueId: new Types.ObjectId(issueId) } : {}),
+        timestamp: { $gte: since },
+      },
+    },
+    { $group: { _id: { $dateToString: { format: "%Y-%m-%d", date: "$timestamp" } }, n: { $sum: 1 } } },
+  ]);
+  const counts = new Map(rows.map((r) => [r._id, r.n]));
+  const series = Array.from({ length: days }, (_, i) => {
+    const day = new Date(since.getTime() + i * 24 * 3600_000).toISOString().slice(0, 10);
+    return { day, events: counts.get(day) ?? 0 };
+  });
+  res.json({ days: series, total: series.reduce((sum, d) => sum + d.events, 0) });
+});
+
 // GET /projects/:projectId
 projectRouter.get("/", async (req, res) => {
   const project = await ProjectModel.findById(req.projectId).lean();
   res.json({ project: projectView(project!) });
 });
 
+/** A website, stored as its origin: "https://MyShop.com/cart" -> "https://myshop.com" */
+const OriginSchema = z
+  .string()
+  .trim()
+  .max(300)
+  .transform((value, ctx) => {
+    try {
+      const url = new URL(value);
+      if (url.protocol === "http:" || url.protocol === "https:") return url.origin;
+    } catch {
+      // reported below
+    }
+    ctx.addIssue({ code: "custom", message: `Not a website address (https://…): ${value}` });
+    return z.NEVER;
+  });
+
 const UpdateProjectSchema = z.object({
   name: z.string().trim().min(1).max(100).optional(),
   /** null removes the webhook (alerts are then skipped) */
   alertWebhookUrl: z.union([httpUrl, z.null()]).optional(),
+  /** Websites allowed to use the browser key; [] = any site */
+  allowedOrigins: z.array(OriginSchema).max(20).optional(),
 });
 
-// PATCH /projects/:projectId { name?, alertWebhookUrl? }
+// PATCH /projects/:projectId { name?, alertWebhookUrl?, allowedOrigins? }
 projectRouter.patch("/", async (req, res) => {
   const parsed = UpdateProjectSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: "Invalid project settings", issues: formatIssues(parsed.error) });
     return;
   }
-  const { name, alertWebhookUrl } = parsed.data;
+  const { name, alertWebhookUrl, allowedOrigins } = parsed.data;
 
-  const set: Record<string, string> = {};
+  const set: Record<string, string | string[]> = {};
   if (name !== undefined) set.name = name;
   if (alertWebhookUrl) set.alertWebhookUrl = alertWebhookUrl;
+  if (allowedOrigins) set.allowedOrigins = [...new Set(allowedOrigins)];
 
   const project = await ProjectModel.findByIdAndUpdate(
     req.projectId,
@@ -228,15 +291,31 @@ projectRouter.patch("/", async (req, res) => {
     },
     { returnDocument: "after" },
   ).lean();
+  // The key cache holds the allowed origins: apply the new list now
+  if (allowedOrigins) forgetProject(req.projectId!);
   res.json({ project: projectView(project!) });
 });
 
-// POST /projects/:projectId/rotate-key -> new SDK key; the old one stops working
+const RotateKeySchema = z.object({ key: z.enum(["server", "browser"]).default("server") });
+
+// POST /projects/:projectId/rotate-key { key?: "server" | "browser" } -> a new key of that kind;
+// the old one stops working at once, the other key is not touched
 projectRouter.post("/rotate-key", async (req, res) => {
-  const old = await ProjectModel.findById(req.projectId, { apiKey: 1 }).lean();
+  const parsed = RotateKeySchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: "key must be \"server\" or \"browser\"" });
+    return;
+  }
+  if (parsed.data.key === "browser") {
+    const browserKey = generateBrowserKey();
+    await ProjectModel.updateOne({ _id: req.projectId }, { $set: { browserKey } });
+    forgetProject(req.projectId!);
+    res.json({ browserKey });
+    return;
+  }
   const apiKey = generateApiKey();
   await ProjectModel.updateOne({ _id: req.projectId }, { $set: { apiKey } });
-  if (old) forgetApiKey(old.apiKey);
+  forgetProject(req.projectId!);
   res.json({ apiKey });
 });
 

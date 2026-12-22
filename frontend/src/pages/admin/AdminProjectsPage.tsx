@@ -1,16 +1,18 @@
-import { Fragment, useState, type FormEvent } from "react";
+import { Fragment, useState } from "react";
 import { Link } from "react-router";
 import { DangerConfirm } from "../../components/AdminLayout";
-import { Badge, Button, EmptyState, ErrorBox, Loading, Pagination } from "../../components/ui";
+import { Badge, Button, EmptyState, ErrorBox, Loading, Notice, Pagination, SearchBox, Segmented, TableFrame } from "../../components/ui";
 import type { AdminProject, AdminProjectRow, Paged } from "../../lib/admin-types";
 import { timeAgo } from "../../lib/format";
-import { inputClass, selectClass } from "../../lib/styles";
+import { tbodyClass, tdClass, thClass, theadClass } from "../../lib/styles";
 import { useAdminAction } from "../../lib/useAdminAction";
 import { useApi, useNow } from "../../lib/useApi";
+import { cn } from "../../lib/utils";
 
 /**
  * Projects with their usage, and the admin's buttons: pause / resume error collection, delete.
- * Used by the Projects tab (with owners) and by a user's page.
+ * Used by the Projects tab (with owners) and by a user's page. Just the table: the caller puts it
+ * in a TableFrame or a flush Card.
  */
 export function ProjectUsageTable({
   projects,
@@ -27,53 +29,59 @@ export function ProjectUsageTable({
   const columns = showOwner ? 8 : 7;
 
   return (
-    <div className="space-y-3">
-      <ErrorBox error={action.error} />
-      {action.notice && <p className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{action.notice}</p>}
+    <div>
+      {(action.error || action.notice) && (
+        <div className="space-y-2 border-b border-border/60 p-4">
+          <ErrorBox error={action.error} />
+          {action.notice && <Notice tone="success">{action.notice}</Notice>}
+        </div>
+      )}
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
-          <thead className="text-left text-xs uppercase tracking-wide text-slate-500">
+          <thead className={theadClass}>
             <tr>
-              <th className="px-2 py-2 font-medium">Project</th>
-              {showOwner && <th className="px-2 py-2 font-medium">Owner</th>}
-              <th className="px-2 py-2 text-right font-medium">Errors 24 h</th>
-              <th className="px-2 py-2 text-right font-medium">Errors 7 d</th>
-              <th className="px-2 py-2 text-right font-medium">Logs 7 d</th>
-              <th className="px-2 py-2 text-right font-medium">Open issues</th>
-              <th className="px-2 py-2 font-medium">Last error</th>
-              <th className="px-2 py-2 font-medium" />
+              <th className={thClass}>Project</th>
+              {showOwner && <th className={thClass}>Owner</th>}
+              <th className={`${thClass} text-right`}>Errors, 24 h</th>
+              <th className={`${thClass} text-right`}>Errors, 7 d</th>
+              <th className={`${thClass} text-right`}>Logs, 7 d</th>
+              <th className={`${thClass} text-right`}>Open issues</th>
+              <th className={thClass}>Last error</th>
+              <th className={thClass}>
+                <span className="sr-only">Actions</span>
+              </th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-100">
+          <tbody className={tbodyClass}>
             {projects.map((p) => (
               <Fragment key={p.id}>
-                <tr className={p.paused ? "bg-amber-50/50" : ""}>
-                  <td className="px-2 py-2">
-                    <span className="font-medium text-slate-900">{p.name}</span>
-                    <div className="mt-0.5 flex flex-wrap items-center gap-1 text-xs text-slate-500">
-                      {p.paused && <Badge className="bg-amber-50 text-amber-800 ring-amber-200">paused</Badge>}
+                <tr className={p.paused ? "bg-warning/5" : ""}>
+                  <td className={tdClass}>
+                    <span className="font-medium text-foreground">{p.name}</span>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
+                      {p.paused && <Badge className="bg-warning/10 text-warning ring-warning/30">paused</Badge>}
                       {p.repo && <span>{p.repo}</span>}
                     </div>
                   </td>
                   {showOwner && (
-                    <td className="px-2 py-2">
+                    <td className={tdClass}>
                       {p.ownerId ? (
-                        <Link to={`/admin/users/${p.ownerId}`} className="text-indigo-700 hover:underline">
+                        <Link to={`/admin/users/${p.ownerId}`} className="text-brand hover:underline">
                           {p.ownerEmail ?? "(deleted user)"}
                         </Link>
                       ) : (
-                        <span className="text-slate-400">no owner</span>
+                        <span className="text-faint">no owner</span>
                       )}
                     </td>
                   )}
-                  <td className="px-2 py-2 text-right tabular-nums">{p.events24h.toLocaleString()}</td>
-                  <td className="px-2 py-2 text-right tabular-nums">{p.events7d.toLocaleString()}</td>
-                  <td className="px-2 py-2 text-right tabular-nums">{p.logs7d.toLocaleString()}</td>
-                  <td className={`px-2 py-2 text-right tabular-nums ${p.openIssues ? "text-red-700" : ""}`}>
-                    {p.openIssues} <span className="text-slate-400">/ {p.issues}</span>
+                  <td className={`${tdClass} text-right tabular-nums`}>{p.events24h.toLocaleString()}</td>
+                  <td className={`${tdClass} text-right tabular-nums`}>{p.events7d.toLocaleString()}</td>
+                  <td className={`${tdClass} text-right tabular-nums`}>{p.logs7d.toLocaleString()}</td>
+                  <td className={cn(tdClass, "text-right tabular-nums", p.openIssues > 0 && "text-danger")}>
+                    {p.openIssues} <span className="text-faint">/ {p.issues}</span>
                   </td>
-                  <td className="px-2 py-2 text-slate-600">{p.lastErrorAt ? timeAgo(p.lastErrorAt, now) : "never"}</td>
-                  <td className="whitespace-nowrap px-2 py-2 text-right">
+                  <td className={`${tdClass} text-muted-foreground`}>{p.lastErrorAt ? timeAgo(p.lastErrorAt, now) : "never"}</td>
+                  <td className={`${tdClass} text-right whitespace-nowrap`}>
                     <div className="flex justify-end gap-1.5">
                       {p.paused ? (
                         <Button
@@ -99,7 +107,7 @@ export function ProjectUsageTable({
                 </tr>
                 {deleting === p.id && (
                   <tr>
-                    <td colSpan={columns} className="px-2 pb-3">
+                    <td colSpan={columns} className="px-4 pb-4">
                       <DangerConfirm
                         startOpen
                         label="Delete project"
@@ -135,32 +143,44 @@ export function AdminProjectsPage() {
   if (q) params.set("q", q);
   const { data, error, loading, reload } = useApi<Paged & { projects: AdminProjectRow[] }>(`/api/admin/projects?${params}`);
 
-  function submit(e: FormEvent) {
-    e.preventDefault();
-    setQ(search.trim());
+  function searchFor(text: string) {
+    setQ(text);
     setPage(1);
   }
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <form onSubmit={submit} className="flex gap-2">
-          <input className={`${inputClass} w-64`} placeholder="Search project name" value={search} onChange={(e) => setSearch(e.target.value)} />
-          <Button type="submit">Search</Button>
-        </form>
-        <select
-          className={selectClass}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <Segmented
+          label="Filter"
           value={filter}
-          onChange={(e) => {
-            setFilter(e.target.value);
+          onChange={(v) => {
+            setFilter(v);
             setPage(1);
           }}
-        >
-          <option value="all">All projects</option>
-          <option value="paused">Paused</option>
-        </select>
-        {data && <span className="text-sm text-slate-500">{data.total.toLocaleString()} found</span>}
-        {loading && data && <span className="text-sm text-slate-400">Loading…</span>}
+          options={[
+            { value: "all", label: "All" },
+            { value: "paused", label: "Paused" },
+          ]}
+        />
+        <div className="flex items-center gap-3">
+          {data && <span className="shrink-0 text-xs text-muted-foreground">{loading ? "Loading…" : `${data.total.toLocaleString()} found`}</span>}
+          <SearchBox
+            label="Search projects"
+            placeholder="Search project name…"
+            value={search}
+            onChange={setSearch}
+            onSubmit={() => searchFor(search.trim())}
+            onClear={
+              q
+                ? () => {
+                    setSearch("");
+                    searchFor("");
+                  }
+                : undefined
+            }
+          />
+        </div>
       </div>
 
       <ErrorBox error={error} />
@@ -169,9 +189,9 @@ export function AdminProjectsPage() {
       ) : data.projects.length === 0 ? (
         <EmptyState title="No projects match" />
       ) : (
-        <div className="rounded-lg border border-slate-200 bg-white p-2 shadow-sm">
+        <TableFrame>
           <ProjectUsageTable projects={data.projects} onChanged={reload} showOwner />
-        </div>
+        </TableFrame>
       )}
       {data && <Pagination page={data.page} limit={data.limit} total={data.total} onPage={setPage} />}
     </div>

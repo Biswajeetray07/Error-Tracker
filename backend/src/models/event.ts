@@ -51,6 +51,8 @@ const eventSchema = new Schema({
 eventSchema.index({ projectId: 1, eventId: 1 }, { unique: true });
 eventSchema.index({ issueId: 1, timestamp: -1 });
 eventSchema.index({ projectId: 1, requestId: 1 });
+// Errors per day for a project (dashboard charts)
+eventSchema.index({ projectId: 1, timestamp: -1 });
 // TTL index: MongoDB deletes events automatically after the retention period.
 // The Issue keeps its eventCount, so the totals stay correct.
 eventSchema.index({ receivedAt: 1 }, { expireAfterSeconds: EVENT_RETENTION_DAYS * 24 * 3600 });

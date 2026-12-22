@@ -1,9 +1,9 @@
 import { useState, type FormEvent } from "react";
 import { Link, Navigate, useLocation, useNavigate } from "react-router";
 import { useAuth } from "../auth/context";
-import { Button, ErrorBox } from "../components/ui";
+import { Button, ErrorBox, Field, Notice } from "../components/ui";
 import { api, toApiError, type ApiError } from "../lib/api";
-import { inputClass, labelClass } from "../lib/styles";
+import { inputClass } from "../lib/styles";
 import type { PendingSignup } from "../lib/types";
 import { formatSeconds, useSecondsLeft } from "../lib/countdown";
 import { AuthShell, CodeInput } from "./AuthShell";
@@ -40,7 +40,7 @@ export function SignupPage() {
   const { user, checking, register, verify } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const from = (location.state as { from?: string } | null)?.from ?? "/";
+  const from = (location.state as { from?: string } | null)?.from ?? "/projects";
 
   const [pending, setPendingState] = useState<StoredSignup | null>(loadPending);
   const [name, setName] = useState("");
@@ -128,7 +128,7 @@ export function SignupPage() {
   const footer = (
     <>
       Already have an account?{" "}
-      <Link className="font-medium text-indigo-600 hover:underline" to="/login" state={location.state}>
+      <Link className="font-medium text-brand hover:underline" to="/login" state={location.state}>
         Log in
       </Link>
     </>
@@ -136,24 +136,29 @@ export function SignupPage() {
 
   if (pending) {
     return (
-      <AuthShell title="Check your email" footer={footer}>
-        <p className="text-sm text-slate-600">
-          We sent a 6-digit code to <strong className="text-slate-900">{pending.email}</strong>. Enter it to create your account.
-        </p>
+      <AuthShell
+        title="Check your email"
+        description={
+          <>
+            We sent a 6-digit code to <strong className="font-medium text-foreground">{pending.email}</strong>. Enter it to create your account.
+          </>
+        }
+        footer={footer}
+      >
         <form onSubmit={submitCode} className="space-y-4">
           <CodeInput value={otp} onChange={setOtp} />
-          <p className="text-xs text-slate-500">{codeLeft > 0 ? `The code expires in ${formatSeconds(codeLeft)}.` : "The code has expired: send a new one."}</p>
+          <p className="text-xs text-muted-foreground">{codeLeft > 0 ? `The code expires in ${formatSeconds(codeLeft)}.` : "The code has expired: send a new one."}</p>
           <ErrorBox error={error} />
-          {notice && <p className="text-sm text-emerald-700">{notice}</p>}
-          <Button type="submit" variant="primary" className="w-full" disabled={busy || otp.length !== 6}>
+          {notice && <Notice tone="success">{notice}</Notice>}
+          <Button type="submit" variant="primary" className="h-9 w-full" disabled={busy || otp.length !== 6}>
             {busy ? "Please wait…" : "Create account"}
           </Button>
         </form>
-        <div className="flex items-center justify-between text-sm">
+        <div className="-mx-3 flex items-center justify-between text-sm">
           <Button variant="ghost" disabled={busy || resendLeft > 0} onClick={resend}>
             {resendLeft > 0 ? `Send a new code (${formatSeconds(resendLeft)})` : "Send a new code"}
           </Button>
-          <button type="button" className="text-slate-500 hover:underline" onClick={() => setPending(null)}>
+          <button type="button" className="px-3 text-muted-foreground hover:text-foreground hover:underline" onClick={() => setPending(null)}>
             Use another email
           </button>
         </div>
@@ -162,24 +167,15 @@ export function SignupPage() {
   }
 
   return (
-    <AuthShell title="Create your account" footer={footer}>
+    <AuthShell title="Create your account" description="Free. We email you a code to confirm the address." footer={footer}>
       <form onSubmit={start} className="space-y-4">
-        <div>
-          <label className={labelClass} htmlFor="name">
-            Name
-          </label>
+        <Field label="Name" htmlFor="name">
           <input id="name" className={inputClass} value={name} onChange={(e) => setName(e.target.value)} minLength={2} maxLength={50} autoComplete="name" />
-        </div>
-        <div>
-          <label className={labelClass} htmlFor="email">
-            Email
-          </label>
+        </Field>
+        <Field label="Email" htmlFor="email">
           <input id="email" type="email" className={inputClass} value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" />
-        </div>
-        <div>
-          <label className={labelClass} htmlFor="password">
-            Password
-          </label>
+        </Field>
+        <Field label="Password" htmlFor="password" hint="At least 8 characters.">
           <input
             id="password"
             type="password"
@@ -190,10 +186,9 @@ export function SignupPage() {
             minLength={8}
             autoComplete="new-password"
           />
-          <p className="mt-1 text-xs text-slate-500">At least 8 characters. We email you a code to confirm the address.</p>
-        </div>
+        </Field>
         <ErrorBox error={error} />
-        <Button type="submit" variant="primary" className="w-full" disabled={busy}>
+        <Button type="submit" variant="primary" className="h-9 w-full" disabled={busy}>
           {busy ? "Please wait…" : "Continue"}
         </Button>
       </form>

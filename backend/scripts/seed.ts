@@ -1,15 +1,16 @@
-// Creates a demo project so you have an API key to send test events with.
+// Creates a demo project so you have keys to send test events with.
 // Run: npm run seed
-//      npm run seed -- <apiKey>   keep an existing key (e.g. the one in demo-app/.env
-//                                 after moving to a new database)
-import { randomBytes } from "node:crypto";
+//      npm run seed -- <serverKey>   keep an existing server key (e.g. the one in demo-app/.env
+//                                    after moving to a new database)
+// Prints the browser key (public: for demo-app/.env TRACEWISE_BROWSER_KEY) in full every time.
 import { connectDB, disconnectDB } from "../src/db.js";
-import { ProjectModel } from "../src/models/index.js";
+import { ensureBrowserKeys, generateApiKey, ProjectModel } from "../src/models/index.js";
 
 async function main() {
   const wantedKey = process.argv[2]?.trim();
   if (wantedKey && !/^tw_\w{16,}$/.test(wantedKey)) throw new Error("The key must look like tw_<letters/digits>");
   await connectDB();
+  await ensureBrowserKeys();
   // With a key given, only its start is printed (safe to paste); without one, the
   // new key is printed in full so it can be copied into demo-app/.env
   const show = (key: string) => (wantedKey ? `${key.slice(0, 7)}… (the key you gave)` : key);
@@ -22,16 +23,19 @@ async function main() {
       await existing.save();
       console.log(`Demo project already existed with another key: changed it to ${show(wantedKey)}`);
     } else {
-      console.log(`Demo project already exists. API key: ${show(existing.apiKey)}`);
+      console.log(`Demo project already exists. Server key: ${show(existing.apiKey)}`);
     }
+    const fresh = await ProjectModel.findById(existing._id, { browserKey: 1 }).lean();
+    console.log(`Browser key: ${fresh?.browserKey ?? "(none)"}`);
     return;
   }
 
   const project = await ProjectModel.create({
     name: "Demo App",
-    apiKey: wantedKey ?? `tw_${randomBytes(24).toString("hex")}`,
+    apiKey: wantedKey ?? generateApiKey(),
   });
-  console.log(`Created demo project. API key: ${show(project.apiKey)}`);
+  console.log(`Created demo project. Server key: ${show(project.apiKey)}`);
+  console.log(`Browser key: ${project.browserKey}`);
 }
 
 main()

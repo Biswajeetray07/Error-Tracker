@@ -1,5 +1,5 @@
 import { Fragment, useState } from "react";
-import { Badge } from "./ui";
+import { Badge, Segmented } from "./ui";
 import { clockTime, LEVEL_COLORS, serviceColor } from "../lib/format";
 import type { EventContext, LogLine } from "../lib/types";
 
@@ -15,22 +15,20 @@ export function RequestLogs({ context, crashedAt, crashService }: { context: Eve
   const [tab, setTab] = useState<"request" | "recent">(hasRequest ? "request" : "recent");
   const lines = tab === "request" ? context.requestLogs : context.recentLogs;
 
-  const tabClass = (active: boolean) =>
-    `rounded px-2.5 py-1 text-xs font-medium ${active ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"}`;
-
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-3">
-        <div className="inline-flex rounded-md bg-slate-100 p-0.5">
-          <button type="button" className={tabClass(tab === "request")} onClick={() => setTab("request")}>
-            This request ({context.requestLogs.length})
-          </button>
-          <button type="button" className={tabClass(tab === "recent")} onClick={() => setTab("recent")}>
-            {crashService ?? "Service"} before the crash ({context.recentLogs.length})
-          </button>
-        </div>
+        <Segmented
+          label="Which logs"
+          value={tab}
+          onChange={setTab}
+          options={[
+            { value: "request", label: `This request (${context.requestLogs.length})` },
+            { value: "recent", label: `${crashService ?? "Service"} before the crash (${context.recentLogs.length})` },
+          ]}
+        />
         {tab === "request" && context.services.length > 0 && (
-          <span className="flex items-center gap-1.5 text-xs text-slate-500">
+          <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
             Services:
             {context.services.map((s) => (
               <Badge key={s} className={serviceColor(s)}>
@@ -42,7 +40,7 @@ export function RequestLogs({ context, crashedAt, crashService }: { context: Eve
       </div>
 
       {lines.length === 0 ? (
-        <p className="text-sm text-slate-500">
+        <p className="text-sm text-muted-foreground">
           {tab === "request"
             ? context.event.requestId
               ? "No log lines were sent for this request."
@@ -62,20 +60,21 @@ function LogTable({ lines, crashedAt }: { lines: LogLine[]; crashedAt: string })
   const markerIndex = lines.findIndex((l) => new Date(l.timestamp).getTime() > crashTime);
 
   const marker = (
-    <li className="flex items-center gap-2 px-2 py-1 text-xs font-semibold text-red-700">
-      <span className="h-px flex-1 bg-red-300" />
+    <li className="my-1 flex items-center gap-2 bg-danger/5 px-3 py-1 text-xs font-semibold text-danger">
+      <span className="h-px flex-1 bg-danger/40" />
       crash here ({clockTime(crashedAt)})
-      <span className="h-px flex-1 bg-red-300" />
+      <span className="h-px flex-1 bg-danger/40" />
     </li>
   );
 
   return (
-    <ol className="max-h-[28rem] overflow-y-auto rounded-md border border-slate-200 bg-white py-1 font-mono text-xs">
+    <div className="overflow-x-auto rounded-lg border border-border bg-card">
+    <ol className="max-h-[28rem] min-w-[36rem] overflow-y-auto py-1.5 font-mono text-xs">
       {lines.map((l, i) => (
         <Fragment key={l._id}>
           {i === markerIndex && marker}
-          <li className="grid grid-cols-[7rem_auto_3rem_1fr] items-baseline gap-2 px-2 py-0.5 hover:bg-slate-50">
-            <span className="text-slate-400">{clockTime(l.timestamp)}</span>
+          <li className="grid grid-cols-[6.5rem_auto_3rem_minmax(0,1fr)] items-baseline gap-2.5 px-3 py-1 transition-colors hover:bg-muted/50">
+            <span className="text-faint">{clockTime(l.timestamp)}</span>
             <span>
               <Badge className={serviceColor(l.service)}>{l.service ?? "?"}</Badge>
             </span>
@@ -86,5 +85,6 @@ function LogTable({ lines, crashedAt }: { lines: LogLine[]; crashedAt: string })
       ))}
       {markerIndex === -1 && marker}
     </ol>
+    </div>
   );
 }

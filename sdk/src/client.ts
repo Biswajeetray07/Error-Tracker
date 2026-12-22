@@ -4,6 +4,7 @@ import { getBreadcrumbs, recordBreadcrumb, type BreadcrumbInput } from "./breadc
 import { patchConsole } from "./console.js";
 import { currentContext, type RequestContext } from "./context.js";
 import { debugLog, originalConsole, sdkWarn, setDebug } from "./internal-log.js";
+import { keyKind } from "./keys.js";
 import { patchFetch, patchHttp } from "./propagation.js";
 import { scrubEvent, scrubLog } from "./scrub.js";
 import { parseStack } from "./stack.js";
@@ -58,6 +59,9 @@ export function init(options: TracewiseOptions): void {
   if (!apiKey) {
     sdkWarn("No apiKey given: the SDK is disabled");
     return;
+  }
+  if (keyKind(apiKey) === "browser") {
+    sdkWarn("This is a browser key (public, for web pages). In Node.js use the project's server key (tw_srv_…)");
   }
 
   setDebug(options.debug ?? false);

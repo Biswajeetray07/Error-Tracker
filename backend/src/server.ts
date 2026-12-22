@@ -1,6 +1,7 @@
 import { config } from "./config.js";
 import { createApp } from "./app.js";
 import { connectDB, disconnectDB } from "./db.js";
+import { ensureBrowserKeys } from "./models/index.js";
 import { verifyMailer } from "./auth/email.js";
 import { closeQueues } from "./queues.js";
 import { redis } from "./redis.js";
@@ -8,6 +9,9 @@ import { redis } from "./redis.js";
 async function main() {
   // Connect first: don't accept requests we can't store.
   await connectDB();
+  // Phase 16: projects made before it get their browser key
+  const given = await ensureBrowserKeys();
+  if (given > 0) console.log(`Gave ${given} older project(s) a browser key (tw_pub_…)`);
   // Says in the terminal whether sign-up and password-reset codes can be emailed
   void verifyMailer();
 

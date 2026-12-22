@@ -1,9 +1,11 @@
-import { useState } from "react";
+import type { LucideIcon } from "lucide-react";
+import { Suspense, useState, type ReactNode } from "react";
 import { NavLink, Outlet } from "react-router";
 import { useAuth } from "../auth/context";
 import { inputClass } from "../lib/styles";
 import { NotFoundPage } from "../pages/NotFoundPage";
-import { Button } from "./ui";
+import { cn } from "../lib/utils";
+import { Button, Loading, PageHeader } from "./ui";
 
 const TABS = [
   { to: "/admin", label: "Overview", end: true },
@@ -20,41 +22,64 @@ export function AdminLayout() {
   const { user } = useAuth();
   if (user?.role !== "admin") return <NotFoundPage />;
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-xl font-semibold text-slate-900">Admin</h1>
-        <p className="text-sm text-slate-500">Accounts, usage and health of this Tracewise server. Every action is written to the audit log.</p>
-      </div>
-      <nav className="flex gap-1 border-b border-slate-200">
+    <div className="animate-rise space-y-8">
+      <PageHeader eyebrow="Tracewise server" title="Admin" description="Accounts, usage and health." />
+      {/* On big screens these are in the sidebar */}
+      <nav className="-mx-4 flex gap-6 overflow-x-auto border-b border-border px-4 sm:mx-0 sm:px-0 lg:hidden">
         {TABS.map((tab) => (
           <NavLink
             key={tab.to}
             to={tab.to}
             end={tab.end}
             className={({ isActive }) =>
-              `-mb-px border-b-2 px-3 py-2 text-sm font-medium ${
-                isActive ? "border-indigo-600 text-indigo-700" : "border-transparent text-slate-500 hover:text-slate-800"
-              }`
+              cn(
+                "-mb-px border-b-2 pb-2.5 text-sm font-medium whitespace-nowrap transition-colors",
+                isActive ? "border-brand text-foreground" : "border-transparent text-muted-foreground hover:text-foreground",
+              )
             }
           >
             {tab.label}
           </NavLink>
         ))}
       </nav>
-      <Outlet />
+      <Suspense fallback={<Loading />}>
+        <Outlet />
+      </Suspense>
     </div>
   );
 }
 
-/** A big number with a label, for the overview */
-export function Stat({ label, value, hint, tone = "default" }: { label: string; value: number | string; hint?: string; tone?: "default" | "good" | "bad" }) {
-  const color = tone === "bad" ? "text-red-700" : tone === "good" ? "text-emerald-700" : "text-slate-900";
+/** A big number with a label, for the overview. Put them in a StatGrid (cells share thin lines). */
+export function Stat({
+  label,
+  value,
+  hint,
+  tone = "default",
+  icon: Icon,
+}: {
+  label: string;
+  value: number | string;
+  hint?: string;
+  tone?: "default" | "good" | "bad";
+  icon?: LucideIcon;
+}) {
+  const color = tone === "bad" ? "text-danger" : tone === "good" ? "text-success" : "text-foreground";
   return (
-    <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
-      <p className="text-xs font-medium uppercase tracking-wide text-slate-500">{label}</p>
-      <p className={`mt-1 text-2xl font-semibold tabular-nums ${color}`}>{typeof value === "number" ? value.toLocaleString() : value}</p>
-      {hint && <p className="mt-1 text-xs text-slate-500">{hint}</p>}
+    <div className="min-w-0 bg-card px-6 py-5">
+      <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        {Icon && <Icon className="h-3.5 w-3.5 text-faint" aria-hidden />}
+        {label}
+      </p>
+      <p className={cn("mt-2 text-3xl font-semibold tracking-tight tabular-nums", color)}>{typeof value === "number" ? value.toLocaleString() : value}</p>
+      {hint && <p className="mt-1.5 truncate text-xs text-faint" title={hint}>{hint}</p>}
     </div>
+  );
+}
+
+/** The grid around Stats: one bordered block, cells divided by 1 px lines (like the issue page's summary) */
+export function StatGrid({ children }: { children: ReactNode }) {
+  return (
+    <div className="grid gap-px overflow-hidden rounded-2xl border border-border bg-border shadow-[0_1px_2px_rgb(0_0_0/0.04)] sm:grid-cols-2 lg:grid-cols-4">{children}</div>
   );
 }
 
@@ -90,9 +115,9 @@ export function DangerConfirm({
     );
   }
   return (
-    <div className="space-y-2 rounded-md border border-red-200 bg-red-50 p-3 text-sm">
-      <p className="text-red-800">{explanation}</p>
-      <p className="text-slate-700">
+    <div className="space-y-3 rounded-xl border border-danger/25 bg-danger/5 p-4 text-sm">
+      <p className="text-danger">{explanation}</p>
+      <p className="text-foreground/80">
         Type <strong className="font-mono">{confirmText}</strong> to confirm:
       </p>
       <input className={inputClass} value={typed} onChange={(e) => setTyped(e.target.value)} autoFocus />

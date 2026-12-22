@@ -2,6 +2,11 @@
 // The SDK file is served from /tracewise/ (the built browser SDK in sdk/dist).
 import Tracewise from "/tracewise/browser/index.js";
 
+// The page is served at / and /cart. Start at / every time (also after a reload on /cart),
+// so Checkout's move to /cart is always a page change the SDK records ("/ → /cart").
+// Done before init(), so this reset itself is not a breadcrumb.
+if (location.pathname !== "/") history.replaceState({}, "", "/");
+
 Tracewise.init({ ...window.TRACEWISE_CONFIG, service: "web", environment: "development" });
 Tracewise.setUser({ id: "user_web" });
 

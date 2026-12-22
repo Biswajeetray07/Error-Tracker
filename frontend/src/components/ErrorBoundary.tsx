@@ -29,10 +29,10 @@ export class ErrorBoundary extends Component<Props, State> {
     const { error } = this.state;
     if (!error) return this.props.children;
     return (
-      <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">
+      <div className="rounded-lg border border-danger/30 bg-danger/10 p-4 text-sm text-danger">
         <p className="font-semibold">This page crashed.</p>
         <p className="mt-1 font-mono text-xs wrap-break-word">{error.message}</p>
-        <p className="mt-2 text-red-700">Details are in the browser console (F12). Reload the page to try again.</p>
+        <p className="mt-2 text-danger">Details are in the browser console (F12). Reload the page to try again.</p>
       </div>
     );
   }

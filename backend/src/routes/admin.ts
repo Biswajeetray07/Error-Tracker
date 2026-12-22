@@ -6,7 +6,7 @@ import { authService } from "../auth/auth.service.js";
 import { adminEmailList, authConfig, isAdminEmail } from "../config.js";
 import { formatIssues } from "../ingest/schemas.js";
 import { authenticate } from "../middleware/authenticate.js";
-import { forgetApiKey } from "../middleware/api-key-auth.js";
+import { forgetProject } from "../middleware/api-key-auth.js";
 import { requireAdmin } from "../middleware/require-admin.js";
 import {
   AdminActionModel,
@@ -538,7 +538,7 @@ adminRouter.post("/projects/:projectId/pause", async (req, res) => {
   const project = await targetProject(req, res);
   if (!project) return;
   await ProjectModel.updateOne({ _id: project._id }, { $set: { ingestPausedAt: new Date() } });
-  forgetApiKey(project.apiKey);
+  forgetProject(project._id.toString());
   await audit(req, "project.pause_ingest", { type: "project", id: project._id, label: project.name }, parsed.data.reason || null);
   res.json({ ok: true });
 });
@@ -547,7 +547,7 @@ adminRouter.post("/projects/:projectId/resume", async (req, res) => {
   const project = await targetProject(req, res);
   if (!project) return;
   await ProjectModel.updateOne({ _id: project._id }, { $set: { ingestPausedAt: null } });
-  forgetApiKey(project.apiKey);
+  forgetProject(project._id.toString());
   await audit(req, "project.resume_ingest", { type: "project", id: project._id, label: project.name });
   res.json({ ok: true });
 });

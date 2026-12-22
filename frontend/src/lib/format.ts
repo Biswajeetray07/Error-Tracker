@@ -25,28 +25,36 @@ export function clockTime(iso: string): string {
 
 /** Each service keeps one color everywhere (logs, chips). Full class names so Tailwind keeps them. */
 const SERVICE_COLORS = [
-  "bg-sky-100 text-sky-800 ring-sky-200",
-  "bg-violet-100 text-violet-800 ring-violet-200",
-  "bg-amber-100 text-amber-800 ring-amber-200",
-  "bg-emerald-100 text-emerald-800 ring-emerald-200",
-  "bg-rose-100 text-rose-800 ring-rose-200",
-  "bg-teal-100 text-teal-800 ring-teal-200",
+  "bg-sky-100 text-sky-800 ring-sky-200 dark:bg-sky-400/10 dark:text-sky-300 dark:ring-sky-400/25",
+  "bg-violet-100 text-violet-800 ring-violet-200 dark:bg-violet-400/10 dark:text-violet-300 dark:ring-violet-400/25",
+  "bg-amber-100 text-amber-800 ring-amber-200 dark:bg-amber-400/10 dark:text-amber-300 dark:ring-amber-400/25",
+  "bg-emerald-100 text-emerald-800 ring-emerald-200 dark:bg-emerald-400/10 dark:text-emerald-300 dark:ring-emerald-400/25",
+  "bg-rose-100 text-rose-800 ring-rose-200 dark:bg-rose-400/10 dark:text-rose-300 dark:ring-rose-400/25",
+  "bg-teal-100 text-teal-800 ring-teal-200 dark:bg-teal-400/10 dark:text-teal-300 dark:ring-teal-400/25",
 ];
 
 export function serviceColor(service: string | undefined): string {
-  if (!service) return "bg-slate-100 text-slate-700 ring-slate-200";
+  if (!service) return "bg-muted text-foreground/80 ring-border";
   let hash = 0;
   for (const ch of service) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
   return SERVICE_COLORS[hash % SERVICE_COLORS.length]!;
 }
 
 export const LEVEL_COLORS: Record<string, string> = {
-  debug: "text-slate-400",
-  info: "text-slate-600",
-  warn: "text-amber-700",
-  error: "text-red-700",
+  debug: "text-faint",
+  info: "text-muted-foreground",
+  warn: "text-warning",
+  error: "text-danger",
 };
 
 export function plural(n: number, word: string): string {
   return `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
+}
+
+/** "Biswa Ray" → "BR", "sam@x.com" → "S" */
+export function initials(name: string | null | undefined, email: string): string {
+  const words = (name ?? "").trim().split(/\s+/).filter(Boolean);
+  if (words.length >= 2) return (words[0]![0]! + words[words.length - 1]![0]!).toUpperCase();
+  if (words.length === 1) return words[0]![0]!.toUpperCase();
+  return (email[0] ?? "?").toUpperCase();
 }

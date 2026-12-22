@@ -52,6 +52,8 @@ async function partA(c: Checks) {
     apiKey: `tw_test_${randomBytes(16).toString("hex")}`,
   });
   const projectId = project._id;
+  // Web pages use the browser key (Phase 16); the schema gives every new project one
+  const browserKey = project.browserKey!;
 
   try {
     // Preflight (sent by browsers when a caller uses x-api-key / JSON content type)
@@ -74,7 +76,7 @@ async function partA(c: Checks) {
     // A browser-style send
     const eventId = randomUUID();
     const accepted = await browserSend(
-      project.apiKey,
+      browserKey,
       JSON.stringify({
         eventId,
         timestamp: new Date().toISOString(),
@@ -95,7 +97,7 @@ async function partA(c: Checks) {
 
     const badKey = await browserSend("tw_wrong", "{}");
     c.check("Wrong key -> 401, still readable by the page", "401 *", `${badKey.status} ${badKey.headers.get("access-control-allow-origin")}`);
-    const badJson = await browserSend(project.apiKey, "{ not json");
+    const badJson = await browserSend(browserKey, "{ not json");
     c.check("Bad JSON in text/plain -> 400, still readable by the page", "400 *", `${badJson.status} ${badJson.headers.get("access-control-allow-origin")}`);
 
     // The dashboard must NOT be callable from other websites

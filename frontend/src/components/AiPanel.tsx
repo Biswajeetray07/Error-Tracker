@@ -1,21 +1,22 @@
-import { useEffect, useState } from "react";
+import { ArrowUpRight, Sparkles } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import { api, toApiError, type ApiError } from "../lib/api";
 import { dateTime, plural, timeAgo } from "../lib/format";
 import type { AiAnalysis, AiSource, Issue } from "../lib/types";
-import { Badge, Button, Card, ErrorBox } from "./ui";
+import { Badge, Button, Card, ErrorBox, Notice, Subsection, Working } from "./ui";
 
 const KIND_STYLE: Record<AiSource["kind"], string> = {
-  frame: "bg-violet-50 text-violet-800 ring-violet-200 hover:bg-violet-100",
-  log: "bg-sky-50 text-sky-800 ring-sky-200 hover:bg-sky-100",
-  issue: "bg-emerald-50 text-emerald-800 ring-emerald-200 hover:bg-emerald-100",
+  frame: "bg-brand/10 text-brand ring-brand/30 hover:bg-brand/15",
+  log: "bg-info/10 text-info ring-info/30 hover:bg-info/15",
+  issue: "bg-success/10 text-success ring-success/30 hover:bg-success/15",
 };
 const KIND_NAME: Record<AiSource["kind"], string> = { frame: "Stack frame", log: "Log line", issue: "Similar past issue" };
 
 const CONFIDENCE_STYLE = {
-  high: "bg-emerald-50 text-emerald-700 ring-emerald-200",
-  medium: "bg-amber-50 text-amber-700 ring-amber-200",
-  low: "bg-slate-100 text-slate-600 ring-slate-200",
+  high: "bg-success/10 text-success ring-success/30",
+  medium: "bg-warning/10 text-warning ring-warning/30",
+  low: "bg-muted text-muted-foreground ring-border",
 } as const;
 
 interface Props {
@@ -67,52 +68,76 @@ export function AiPanel({ projectId, issue, aiConfig, now, onReload }: Props) {
     </Button>
   );
 
+  const meta = ai && hasAnswer ? <AnswerMeta ai={ai} now={now} /> : undefined;
+
   return (
-    <Card title="AI root-cause analysis" actions={button}>
-      <div className="space-y-3 text-sm">
+    <Card
+      title={
+        <span className="flex items-center gap-2">
+          <Sparkles className="h-4 w-4 text-brand" aria-hidden />
+          AI root-cause analysis
+        </span>
+      }
+      description="From the stack trace, the logs and similar issues. Every claim cites its source."
+      actions={button}
+      footer={meta && { hint: meta }}
+    >
+      <div className="space-y-5 text-sm">
         <ErrorBox error={error} />
 
         {!aiConfig.summaries && (!ai || ai.status === "off") && (
-          <p className="text-slate-500">
-            AI is off. Set <code className="font-mono text-xs">LLM_API_KEY</code> and <code className="font-mono text-xs">LLM_MODEL</code> (and{" "}
+          <Notice title="AI is off">
+            Set <code className="font-mono text-xs">LLM_API_KEY</code> and <code className="font-mono text-xs">LLM_MODEL</code> (and{" "}
             <code className="font-mono text-xs">VOYAGE_API_KEY</code> for similar issues) in <code className="font-mono text-xs">backend/.env</code>, then restart the
             API and worker.
-          </p>
+          </Notice>
         )}
-        {aiConfig.summaries && !ai && <p className="text-slate-500">No analysis yet (this issue is older than the AI feature). Click Analyse.</p>}
-        {aiConfig.summaries && ai?.status === "off" && <p className="text-slate-500">AI was off when this issue appeared. Click Analyse.</p>}
+        {aiConfig.summaries && !ai && <Hint>No analysis yet (this issue is older than the AI feature). Click Analyse.</Hint>}
+        {aiConfig.summaries && ai?.status === "off" && <Hint>AI was off when this issue appeared. Click Analyse.</Hint>}
 
         {pending && (
-          <p className="flex items-center gap-2 text-slate-600">
-            <span className="h-4 w-4 animate-spin rounded-full border-2 border-slate-300 border-t-indigo-600" />
-            Reading the stack trace, logs and similar past issues… (usually under a minute)
-            {hasAnswer && <span className="text-slate-400">The previous answer is shown below until then.</span>}
-          </p>
+          <Working title="Reading the stack trace, logs and similar past issues…">
+            Usually under a minute.{hasAnswer && " The previous answer stays below until then."}
+          </Working>
         )}
 
         {ai?.status === "failed" && (
-          <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-red-800">
-            <p className="font-medium">The analysis failed{ai.requestedAt && <> ({timeAgo(ai.requestedAt, now)})</>}</p>
-            {ai.error && <p className="mt-0.5 wrap-break-word font-mono text-xs">{ai.error}</p>}
-          </div>
+          <Notice tone="danger" title={<>The analysis failed{ai.requestedAt && <> ({timeAgo(ai.requestedAt, now)})</>}</>}>
+            {ai.error && <p className="font-mono text-xs wrap-break-word">{ai.error}</p>}
+          </Notice>
         )}
 
-        {ai && hasAnswer && <Answer ai={ai} projectId={projectId} now={now} picked={picked} onPick={(id) => setPicked(id === picked ? null : id)} />}
+        {ai && hasAnswer && <Answer ai={ai} projectId={projectId} picked={picked} onPick={(id) => setPicked(id === picked ? null : id)} />}
       </div>
     </Card>
+  );
+}
+
+function Hint({ children }: { children: ReactNode }) {
+  return <p className="text-muted-foreground">{children}</p>;
+}
+
+/** Model, age, what the checks removed: the card's footer */
+function AnswerMeta({ ai, now }: { ai: AiAnalysis; now: number }) {
+  return (
+    <>
+      {ai.model && <>{ai.model} · </>}
+      {ai.generatedAt && <span title={dateTime(ai.generatedAt)}>{timeAgo(ai.generatedAt, now)}</span>}
+      {(ai.droppedCitations?.length ?? 0) > 0 && <> · removed {ai.droppedCitations!.length} made-up citation(s): {ai.droppedCitations!.join(", ")}</>}
+      {(ai.droppedClaims ?? 0) > 0 && <> · removed {ai.droppedClaims} statement(s) with no valid source</>}
+      <> · AI can be wrong: check the cited sources.</>
+    </>
   );
 }
 
 function Answer({
   ai,
   projectId,
-  now,
   picked,
   onPick,
 }: {
   ai: AiAnalysis;
   projectId: string;
-  now: number;
   picked: string | null;
   onPick: (id: string) => void;
 }) {
@@ -138,62 +163,55 @@ function Answer({
       <div className="flex flex-wrap items-center gap-2">
         {ai.confidence && <Badge className={CONFIDENCE_STYLE[ai.confidence]}>{ai.confidence} confidence</Badge>}
         {ai.inputs && (
-          <span className="text-xs text-slate-500">
+          <span className="text-xs text-muted-foreground">
             from {plural(ai.inputs.frames ?? 0, "stack frame")}, {plural(ai.inputs.logs ?? 0, "log line")}, {plural(ai.inputs.issues ?? 0, "similar issue")}
           </span>
         )}
       </div>
 
-      <section>
-        <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Likely cause</h3>
-        <p className="mt-1 leading-relaxed text-slate-800">{cite(ai.cause ?? "")}</p>
-      </section>
+      <Subsection title="Likely cause">
+        <p className="rounded-lg border border-border bg-muted/40 px-4 py-3 text-[15px] leading-7 text-foreground">{cite(ai.cause ?? "")}</p>
+      </Subsection>
 
       {ai.evidence && ai.evidence.length > 0 && (
-        <section>
-          <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Evidence</h3>
-          <ul className="mt-1 list-disc space-y-1 pl-5 leading-relaxed text-slate-800">
+        <Subsection title="Evidence">
+          <ul className="list-disc space-y-1.5 pl-5 leading-relaxed text-foreground marker:text-faint">
             {ai.evidence.map((e, i) => (
               <li key={i}>{cite(e.text, e.sources)}</li>
             ))}
           </ul>
-        </section>
+        </Subsection>
       )}
 
       {ai.fix && (
-        <section>
-          <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Suggested fix</h3>
-          <p className="mt-1 whitespace-pre-wrap leading-relaxed text-slate-800">{cite(ai.fix, ai.fixSources)}</p>
-        </section>
+        <Subsection title="Suggested fix">
+          <p className="leading-relaxed whitespace-pre-wrap text-foreground">{cite(ai.fix, ai.fixSources)}</p>
+        </Subsection>
       )}
 
       {pickedSource && <SourceView source={pickedSource} projectId={projectId} />}
 
       {ai.similar && ai.similar.length > 0 && (
-        <section>
-          <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Similar issues (vector search)</h3>
-          <ul className="mt-1 space-y-1">
+        <Subsection title="Similar issues">
+          <ul className="divide-y divide-border/60 overflow-hidden rounded-lg border border-border">
             {ai.similar.map((s) => (
-              <li key={s.issueId} className="flex items-baseline justify-between gap-3 text-xs">
-                <Link to={`/projects/${projectId}/issues/${s.issueId}`} className="min-w-0 truncate text-indigo-700 hover:underline">
-                  {s.title}
+              <li key={s.issueId}>
+                <Link
+                  to={`/projects/${projectId}/issues/${s.issueId}`}
+                  className="group flex items-center justify-between gap-3 px-3.5 py-2.5 transition-colors hover:bg-muted/40"
+                >
+                  <span className="min-w-0 truncate text-foreground group-hover:text-brand">{s.title}</span>
+                  <span className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
+                    {s.status}
+                    <Badge title="Similarity (vector search)">{s.score.toFixed(2)}</Badge>
+                    <ArrowUpRight className="h-3.5 w-3.5 text-faint group-hover:text-brand" aria-hidden />
+                  </span>
                 </Link>
-                <span className="shrink-0 text-slate-500">
-                  {s.status} · {s.score.toFixed(2)}
-                </span>
               </li>
             ))}
           </ul>
-        </section>
+        </Subsection>
       )}
-
-      <p className="border-t border-slate-100 pt-2 text-xs text-slate-400">
-        {ai.model && <>{ai.model} · </>}
-        {ai.generatedAt && <span title={dateTime(ai.generatedAt)}>{timeAgo(ai.generatedAt, now)}</span>}
-        {(ai.droppedCitations?.length ?? 0) > 0 && <> · removed {ai.droppedCitations!.length} made-up citation(s): {ai.droppedCitations!.join(", ")}</>}
-        {(ai.droppedClaims ?? 0) > 0 && <> · removed {ai.droppedClaims} statement(s) with no valid source</>}
-        <> · AI can be wrong: check the cited sources.</>
-      </p>
     </>
   );
 }
@@ -238,18 +256,18 @@ function Chip({ id, source, picked, onPick }: { id: string; source: AiSource; pi
 
 function SourceView({ source, projectId }: { source: AiSource; projectId: string }) {
   return (
-    <div className="rounded-md border border-slate-200 bg-slate-50 p-3">
-      <p className="mb-1.5 flex flex-wrap items-center gap-2 text-xs">
+    <div className="animate-fade-in rounded-lg border border-border bg-muted/40 p-4">
+      <p className="mb-2 flex flex-wrap items-center gap-2 text-xs">
         <Badge className={KIND_STYLE[source.kind]}>{source.id}</Badge>
-        <span className="font-medium text-slate-700">{KIND_NAME[source.kind]}</span>
-        <span className="font-mono text-slate-500">{source.label}</span>
+        <span className="font-medium text-foreground/80">{KIND_NAME[source.kind]}</span>
+        <span className="font-mono text-muted-foreground">{source.label}</span>
         {source.kind === "issue" && source.ref && (
-          <Link to={`/projects/${projectId}/issues/${source.ref}`} className="text-indigo-700 hover:underline">
+          <Link to={`/projects/${projectId}/issues/${source.ref}`} className="text-brand hover:underline">
             open issue →
           </Link>
         )}
       </p>
-      <pre className="overflow-x-auto whitespace-pre-wrap font-mono text-xs leading-relaxed text-slate-800">{source.text}</pre>
+      <pre className="overflow-x-auto whitespace-pre-wrap font-mono text-xs leading-relaxed text-foreground">{source.text}</pre>
     </div>
   );
 }

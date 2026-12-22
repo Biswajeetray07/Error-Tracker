@@ -1,8 +1,8 @@
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router";
-import { Button, ErrorBox } from "../components/ui";
+import { Button, ErrorBox, Field } from "../components/ui";
 import { api, toApiError, type ApiError } from "../lib/api";
-import { inputClass, labelClass } from "../lib/styles";
+import { inputClass } from "../lib/styles";
 import { AuthShell, CodeInput } from "./AuthShell";
 
 /** "Forgot password": a code to the email, then the code and a new password */
@@ -46,26 +46,19 @@ export function ForgotPasswordPage() {
   };
 
   const footer = (
-    <Link className="font-medium text-indigo-600 hover:underline" to="/login">
+    <Link className="font-medium text-brand hover:underline" to="/login">
       Back to log in
     </Link>
   );
 
   if (step === "reset") {
     return (
-      <AuthShell title="Choose a new password" footer={footer}>
-        {notice && <p className="text-sm text-slate-600">{notice} The code is valid for 10 minutes.</p>}
+      <AuthShell title="Choose a new password" description={notice && `${notice} The code is valid for 10 minutes.`} footer={footer}>
         <form onSubmit={reset} className="space-y-4">
-          <div>
-            <label className={labelClass} htmlFor="otp">
-              Code from the email
-            </label>
+          <Field label="Code from the email" htmlFor="otp">
             <CodeInput value={otp} onChange={setOtp} />
-          </div>
-          <div>
-            <label className={labelClass} htmlFor="new-password">
-              New password
-            </label>
+          </Field>
+          <Field label="New password" htmlFor="new-password" hint="At least 8 characters. Every device is signed out.">
             <input
               id="new-password"
               type="password"
@@ -76,14 +69,13 @@ export function ForgotPasswordPage() {
               minLength={8}
               autoComplete="new-password"
             />
-            <p className="mt-1 text-xs text-slate-500">At least 8 characters. Every device is signed out.</p>
-          </div>
+          </Field>
           <ErrorBox error={error} />
-          <Button type="submit" variant="primary" className="w-full" disabled={busy || otp.length !== 6}>
+          <Button type="submit" variant="primary" className="h-9 w-full" disabled={busy || otp.length !== 6}>
             {busy ? "Please wait…" : "Set new password"}
           </Button>
         </form>
-        <Button variant="ghost" disabled={busy} onClick={() => requestCode()}>
+        <Button variant="ghost" className="-ml-3" disabled={busy} onClick={() => requestCode()}>
           Send a new code
         </Button>
       </AuthShell>
@@ -91,17 +83,13 @@ export function ForgotPasswordPage() {
   }
 
   return (
-    <AuthShell title="Forgot your password?" footer={footer}>
-      <p className="text-sm text-slate-600">Enter your account's email: we send you a code to choose a new password.</p>
+    <AuthShell title="Forgot your password?" description="Enter your account's email: we send you a code to choose a new password." footer={footer}>
       <form onSubmit={requestCode} className="space-y-4">
-        <div>
-          <label className={labelClass} htmlFor="email">
-            Email
-          </label>
+        <Field label="Email" htmlFor="email">
           <input id="email" type="email" className={inputClass} value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" />
-        </div>
+        </Field>
         <ErrorBox error={error} />
-        <Button type="submit" variant="primary" className="w-full" disabled={busy}>
+        <Button type="submit" variant="primary" className="h-9 w-full" disabled={busy}>
           {busy ? "Please wait…" : "Send code"}
         </Button>
       </form>

@@ -8,6 +8,7 @@
 // as breadcrumbs. Calls to your own backend carry an x-request-id, so a browser
 // error can be shown next to the backend logs of the request that caused it.
 import { debugLog, sdkWarn, setDebug } from "../internal-log.js";
+import { keyKind } from "../keys.js";
 import { scrubEvent } from "../scrub.js";
 import { Transport } from "../transport.js";
 import type { Breadcrumb, EventPayload, LogLevel, User } from "../types.js";
@@ -73,6 +74,10 @@ export function init(options: BrowserOptions): void {
   if (!apiKey) {
     sdkWarn("No apiKey given: the SDK is disabled");
     return;
+  }
+  if (keyKind(apiKey) === "server") {
+    // Everyone can read a web page's code: a secret key here is leaked, and Tracewise refuses it (403)
+    sdkWarn("This is a server key (secret). In web pages use the project's browser key (tw_pub_…): Tracewise refuses server keys sent from a browser");
   }
   setDebug(options.debug ?? false);
 

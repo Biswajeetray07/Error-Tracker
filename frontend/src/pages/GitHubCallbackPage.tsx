@@ -1,8 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
-import { Button, Card, ErrorBox } from "../components/ui";
+import { Button, Card, ErrorBox, Field, Loading, PageHeader } from "../components/ui";
 import { api, toApiError, type ApiError } from "../lib/api";
-import { inputClass, labelClass } from "../lib/styles";
+import { inputClass } from "../lib/styles";
 
 /** Which project started "Connect with GitHub" (set by the Settings page before leaving for GitHub) */
 export const GITHUB_PROJECT_KEY = "tw_github_project";
@@ -86,48 +86,49 @@ export function GitHubCallbackPage() {
     try {
       await api(`${base}/github/app/connect`, { method: "POST", body: { ticket: answer.ticket, repo, branch, rootDir } });
       sessionStorage.removeItem(GITHUB_PROJECT_KEY);
-      navigate(`/projects/${projectId}/settings`);
+      navigate(`/projects/${projectId}/settings?tab=agent`);
     } catch (err) {
       setError(toApiError(err));
       setBusy(false);
     }
   };
 
-  const back = projectId ? `/projects/${projectId}/settings` : "/";
+  const back = projectId ? `/projects/${projectId}/settings?tab=agent` : "/projects";
 
   if (!projectId) {
     return (
       <Card title="Connect with GitHub">
-        <p className="text-sm text-slate-600">
-          Start from a project: <Link className="text-indigo-700 hover:underline" to="/">open it</Link>, then Settings → Connect with GitHub.
+        <p className="text-sm text-muted-foreground">
+          Start from a project: <Link className="text-brand hover:underline" to="/projects">open it</Link>, then Settings → Connect with GitHub.
         </p>
       </Card>
     );
   }
 
   return (
-    <div className="mx-auto max-w-xl">
-      <Card title="Connect with GitHub">
+    <div className="mx-auto max-w-xl animate-rise">
+      <PageHeader eyebrow="AI fix agent" title="Connect with GitHub" description="Pick the repository the agent works in." />
+      <Card>
         {githubError ? (
           <div className="space-y-3">
             <ErrorBox error={`GitHub: ${githubError}`} />
-            <Link className="text-sm text-indigo-700 hover:underline" to={back}>
+            <Link className="text-sm text-brand hover:underline" to={back}>
               Back to Settings
             </Link>
           </div>
         ) : !answer ? (
           <div className="space-y-3">
-            {!error && <p className="text-sm text-slate-600">{installed ? "Installed. Signing in to GitHub again…" : "Asking GitHub for your repositories…"}</p>}
+            {!error && <Loading label={installed ? "Installed. Signing in to GitHub again…" : "Asking GitHub for your repositories…"} />}
             <ErrorBox error={error} />
             {error && (
-              <Link className="text-sm text-indigo-700 hover:underline" to={back}>
+              <Link className="text-sm text-brand hover:underline" to={back}>
                 Back to Settings
               </Link>
             )}
           </div>
         ) : answer.repos.length === 0 ? (
           <div className="space-y-3">
-            <p className="text-sm text-slate-600">
+            <p className="text-sm text-muted-foreground">
               Signed in. Tracewise isn't installed on any repository you can access yet. Install it and choose the repository of this app: GitHub then brings you back here.
             </p>
             <Button variant="primary" onClick={() => window.location.assign(answer.installUrl)}>
@@ -135,11 +136,19 @@ export function GitHubCallbackPage() {
             </Button>
           </div>
         ) : (
-          <form onSubmit={(e) => void connect(e)} className="space-y-3">
-            <div>
-              <label className={labelClass} htmlFor="app-repo">
-                Repository
-              </label>
+          <form onSubmit={(e) => void connect(e)} className="space-y-4">
+            <Field
+              label="Repository"
+              htmlFor="app-repo"
+              hint={
+                <>
+                  Not listed?{" "}
+                  <a className="text-brand hover:underline" href={answer.installUrl}>
+                    Add it to Tracewise on GitHub
+                  </a>
+                </>
+              }
+            >
               <select id="app-repo" className={inputClass} value={repo} onChange={(e) => pick(e.target.value)}>
                 {answer.repos.map((r) => (
                   <option key={r.repo} value={r.repo}>
@@ -148,32 +157,20 @@ export function GitHubCallbackPage() {
                   </option>
                 ))}
               </select>
-              <p className="mt-1 text-xs text-slate-500">
-                Not listed?{" "}
-                <a className="text-indigo-700 hover:underline" href={answer.installUrl}>
-                  Add it to Tracewise on GitHub
-                </a>
-              </p>
-            </div>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div>
-                <label className={labelClass} htmlFor="app-branch">
-                  Main branch
-                </label>
+            </Field>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Main branch" htmlFor="app-branch">
                 <input id="app-branch" className={inputClass} value={branch} onChange={(e) => setBranch(e.target.value)} required />
-              </div>
-              <div>
-                <label className={labelClass} htmlFor="app-root">
-                  Root folder of the app
-                </label>
+              </Field>
+              <Field label="Root folder of the app" htmlFor="app-root">
                 <input id="app-root" className={inputClass} value={rootDir} onChange={(e) => setRootDir(e.target.value)} placeholder="/ or e.g. apps/shop" />
-              </div>
+              </Field>
             </div>
-            <div className="flex gap-2">
+            <div className="flex items-center gap-3 pt-1">
               <Button type="submit" variant="primary" disabled={busy || !repo}>
                 {busy ? "Checking…" : "Connect"}
               </Button>
-              <Link className="self-center text-sm text-slate-600 hover:underline" to={back}>
+              <Link className="text-sm text-muted-foreground hover:text-foreground hover:underline" to={back}>
                 Cancel
               </Link>
             </div>

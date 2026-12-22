@@ -91,7 +91,12 @@ export interface KnowledgeFile {
 export interface Project {
   id: string;
   name: string;
+  /** Server key (secret, Node.js) */
   apiKey: string;
+  /** Browser key (public, web pages) */
+  browserKey: string;
+  /** Sites allowed to use the browser key; [] = any site */
+  allowedOrigins: string[];
   alertWebhookUrl: string | null;
   github: GitHubConnection | null;
   codeIndex: CodeIndex | null;

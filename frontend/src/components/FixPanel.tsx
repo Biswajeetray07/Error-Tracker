@@ -1,3 +1,4 @@
+import { Check, GitPullRequest, X } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import { api, toApiError, type ApiError } from "../lib/api";
@@ -5,7 +6,15 @@ import { dateTime, plural, timeAgo } from "../lib/format";
 import { inputClass } from "../lib/styles";
 import type { AiSource, Fix, FixFile, FixResponse, FixRun, Issue } from "../lib/types";
 import { useApi } from "../lib/useApi";
-import { Badge, Button, Card, ErrorBox, Loading } from "./ui";
+import { cn } from "../lib/utils";
+import { Badge, Button, Card, Disclosure, ErrorBox, LearnMore, Loading, Notice, Subsection, Working, type StepState } from "./ui";
+
+const TITLE = (
+  <span className="flex items-center gap-2">
+    <GitPullRequest className="h-4 w-4 text-brand" aria-hidden />
+    AI fix agent
+  </span>
+);
 
 interface Props {
   projectId: string;
@@ -39,6 +48,87 @@ const STOPPED: Fix["status"][] = ["not_fixed", "outdated", "needs_approval"];
 const TRACKED: Fix["status"][] = ["pr_ready", "merged"];
 /** The pull request's story after it was opened */
 const AFTER_PR: Fix["status"][] = ["merged", "closed", "confirmed", "regressed"];
+
+const STEPS = ["Fix prepared", "Tests passed", "Merged by you", "Confirmed live"];
+
+/** Where the fix is on its way to production: one state per step of STEPS (null = no progress to show) */
+function progress(status: Fix["status"]): StepState[] | null {
+  switch (status) {
+    case "preparing":
+      return ["active", "todo", "todo", "todo"];
+    case "failed":
+      return ["failed", "todo", "todo", "todo"];
+    case "ready":
+      return ["done", "todo", "todo", "todo"];
+    case "applying":
+    case "testing":
+      return ["done", "active", "todo", "todo"];
+    case "not_fixed":
+    case "outdated":
+    case "needs_approval":
+      return ["done", "failed", "todo", "todo"];
+    case "pr_ready":
+      return ["done", "done", "active", "todo"];
+    case "closed":
+      return ["done", "done", "failed", "todo"];
+    case "merged":
+      return ["done", "done", "done", "active"];
+    case "confirmed":
+      return ["done", "done", "done", "done"];
+    case "regressed":
+      return ["done", "done", "done", "failed"];
+    default:
+      return null;
+  }
+}
+
+/** The four steps in a row, joined by lines */
+function Progress({ states }: { states: StepState[] }) {
+  return (
+    <ol className="flex items-start">
+      {STEPS.map((label, i) => {
+        const state = states[i]!;
+        return (
+          <li key={label} className="relative flex flex-1 flex-col items-center text-center">
+            {i > 0 && (
+              <span
+                className={cn("absolute top-3 right-1/2 h-px w-full -translate-y-1/2", state === "todo" ? "bg-border" : "bg-success/40")}
+                aria-hidden
+              />
+            )}
+            <span
+              className={cn(
+                "relative grid h-6 w-6 place-items-center rounded-full text-[11px] font-semibold",
+                state === "done" && "bg-success text-white",
+                state === "failed" && "bg-danger text-white",
+                state === "active" && "bg-card text-brand ring-1 ring-brand/50",
+                state === "todo" && "bg-card text-faint ring-1 ring-border",
+              )}
+            >
+              {state === "done" ? (
+                <Check className="h-3.5 w-3.5" aria-label="done" />
+              ) : state === "failed" ? (
+                <X className="h-3.5 w-3.5" aria-label="failed" />
+              ) : state === "active" ? (
+                <span className="h-2 w-2 animate-pulse rounded-full bg-brand" aria-label="in progress" />
+              ) : (
+                i + 1
+              )}
+            </span>
+            <span
+              className={cn(
+                "mt-2 px-1 text-[11px] leading-tight sm:text-xs",
+                state === "todo" ? "text-faint" : state === "failed" ? "font-medium text-danger" : "font-medium text-foreground",
+              )}
+            >
+              {label}
+            </span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
 
 /**
  * The AI fix agent. "Fix the error" prepares a fix and shows it here (plan,
@@ -98,7 +188,7 @@ export function FixPanel({ projectId, issue, now }: Props) {
   if (!data) {
     return (
       <div id="fix" className="scroll-mt-4">
-        <Card title="AI fix agent">{loadError ? <ErrorBox error={loadError} /> : <Loading />}</Card>
+        <Card title={TITLE}>{loadError ? <ErrorBox error={loadError} /> : <Loading />}</Card>
       </div>
     );
   }
@@ -113,6 +203,7 @@ export function FixPanel({ projectId, issue, now }: Props) {
         : null;
   const open = working || fix?.status === "ready" || fix?.status === "pr_ready" || fix?.status === "merged" || fix?.status === "confirmed";
   const repo = agent.github ?? "";
+  const steps = fix ? progress(fix.status) : null;
 
   const actions = working ? (
     <Button onClick={() => void cancel()} disabled={busy} title={fix?.fixBranch ? `Stops the agent and deletes ${fix.fixBranch}` : undefined}>
@@ -129,42 +220,42 @@ export function FixPanel({ projectId, issue, now }: Props) {
 
   return (
     <div id="fix" className="scroll-mt-4">
-      <Card title="AI fix agent" actions={actions}>
-        <div className="space-y-3 text-sm">
+      <Card title={TITLE} description="A fix on a new branch, tested, as a pull request. It never merges." actions={actions}>
+        <div className="space-y-5 text-sm">
           <ErrorBox error={error ?? loadError} />
 
+          {steps && (
+            <div className="rounded-xl border border-border/70 bg-muted/30 px-2 py-4">
+              <Progress states={steps} />
+            </div>
+          )}
+
           {!fix && !blocked && (
-            <p className="text-slate-600">
-              Want the agent to fix this? It reads the code in <span className="font-mono text-xs">{agent.github}</span>, plans a fix, writes it with a test
-              that reproduces the crash, and shows it to you here. Nothing is written to GitHub until you approve it.
+            <p className="text-muted-foreground">
+              Reads <span className="font-mono text-xs text-foreground">{agent.github}</span>, writes a fix with a test that reproduces the crash, and shows it
+              here first. <LearnMore section="fix-agent">How it works</LearnMore>
             </p>
           )}
           {blocked && (
-            <p className="text-slate-500">
+            <Notice title="Not set up yet">
               {blocked}{" "}
               {agent.ai && (
-                <Link to={`/projects/${projectId}/settings`} className="text-indigo-700 hover:underline">
+                <Link to={`/projects/${projectId}/settings?tab=agent`} className="font-medium text-brand hover:underline">
                   Open Settings →
                 </Link>
               )}
-            </p>
+            </Notice>
           )}
 
           {fix?.status === "preparing" && (
-            <div className="space-y-1">
-              <p className="flex items-center gap-2 text-slate-700">
-                <span className="h-4 w-4 animate-spin rounded-full border-2 border-slate-300 border-t-indigo-600" />
-                {fix.progress ?? "Working"}…
-              </p>
-              <p className="text-xs text-slate-500">
-                Started {timeAgo(fix.requestedAt ?? undefined, now)}. Usually a few minutes on the free AI tier (it waits when the rate limit is hit).
-              </p>
-            </div>
+            <Working title={`${fix.progress ?? "Working"}…`}>
+              Started {timeAgo(fix.requestedAt ?? undefined, now)}. Usually a few minutes.
+            </Working>
           )}
 
           {fix?.status === "failed" && <Failed fix={fix} now={now} />}
           {(fix?.status === "cancelled" || fix?.status === "replaced") && (
-            <p className="text-slate-500">
+            <p className="text-muted-foreground">
               The last fix attempt was {STATUS_NAME[fix.status]} {timeAgo(fix.requestedAt ?? undefined, now)}.
             </p>
           )}
@@ -173,16 +264,15 @@ export function FixPanel({ projectId, issue, now }: Props) {
             <>
               <Preview fix={fix} sources={issue.ai?.sources ?? []} now={now} />
               {confirming ? (
-                <div className="space-y-2 rounded-md border border-indigo-200 bg-indigo-50 p-3 text-slate-800">
+                <Notice tone="brand" title="Apply this fix?">
                   <p>
-                    This creates the branch <span className="font-mono text-xs">tracewise/fix-{issue._id}</span> in <span className="font-mono text-xs">{repo}</span>{" "}
-                    with one commit on top of the latest <span className="font-mono text-xs">{fix.branch}</span>. GitHub Actions then run your tests (up to 3
-                    attempts; after a failure the agent may change only the files shown above). When they pass, a pull request is opened.
+                    One commit on a new branch <span className="font-mono text-xs">tracewise/fix-{issue._id}</span> in <span className="font-mono text-xs">{repo}</span>.
+                    GitHub Actions run your tests (up to 3 attempts); when they pass, a pull request is opened.
                   </p>
-                  <p className="text-xs text-slate-600">
-                    Your <span className="font-mono">{fix.branch}</span> branch is not changed: you review and merge the pull request yourself.
+                  <p className="mt-2 text-xs text-muted-foreground">
+                    <span className="font-mono">{fix.branch}</span> is not changed: you merge the pull request yourself.
                   </p>
-                  <div className="flex gap-2">
+                  <div className="mt-3 flex gap-2">
                     <Button variant="primary" onClick={() => void apply(fix.id)} disabled={busy}>
                       Apply now
                     </Button>
@@ -190,19 +280,21 @@ export function FixPanel({ projectId, issue, now }: Props) {
                       Back
                     </Button>
                   </div>
-                </div>
+                </Notice>
               ) : (
-                <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
-                  <Button variant="primary" onClick={() => setConfirming(true)} disabled={busy}>
-                    Apply fix
-                  </Button>
-                  <Button onClick={() => setHintOpen((v) => !v)} disabled={busy}>
-                    Try another way
-                  </Button>
-                  <Button variant="ghost" onClick={() => void cancel()} disabled={busy}>
-                    Dismiss
-                  </Button>
-                  <span className="text-xs text-slate-500">Nothing is written to GitHub until you apply it.</span>
+                <div className="flex flex-col gap-3 rounded-lg border border-border bg-muted/40 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                  <span className="text-xs text-muted-foreground">Nothing is written to GitHub until you apply it.</span>
+                  <div className="flex flex-wrap gap-2">
+                    <Button variant="ghost" onClick={() => void cancel()} disabled={busy}>
+                      Dismiss
+                    </Button>
+                    <Button onClick={() => setHintOpen((v) => !v)} disabled={busy}>
+                      Try another way
+                    </Button>
+                    <Button variant="primary" onClick={() => setConfirming(true)} disabled={busy}>
+                      Apply fix
+                    </Button>
+                  </div>
                 </div>
               )}
             </>
@@ -210,21 +302,17 @@ export function FixPanel({ projectId, issue, now }: Props) {
 
           {(fix?.status === "applying" || fix?.status === "testing") && (
             <>
-              <div className="space-y-1">
-                <p className="flex items-center gap-2 text-slate-700">
-                  <span className="h-4 w-4 animate-spin rounded-full border-2 border-slate-300 border-t-indigo-600" />
-                  {fix.progress ?? "Working"}…
-                </p>
+              <Working title={`${fix.progress ?? "Working"}…`}>
                 {fix.fixBranch && (
-                  <p className="text-xs text-slate-500">
+                  <>
                     Branch{" "}
-                    <a href={`https://github.com/${repo}/tree/${fix.fixBranch}`} target="_blank" rel="noreferrer" className="font-mono text-indigo-700 hover:underline">
+                    <a href={`https://github.com/${repo}/tree/${fix.fixBranch}`} target="_blank" rel="noreferrer" className="font-mono text-brand hover:underline">
                       {fix.fixBranch}
                     </a>
                     . Cancel deletes the branch; no pull request is opened.
-                  </p>
+                  </>
                 )}
-              </div>
+              </Working>
               <Runs fix={fix} repo={repo} now={now} />
               <ApprovedFix fix={fix} sources={issue.ai?.sources ?? []} now={now} />
             </>
@@ -232,22 +320,24 @@ export function FixPanel({ projectId, issue, now }: Props) {
 
           {fix?.status === "pr_ready" && (
             <>
-              <div className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-emerald-900">
-                <p className="font-medium">
-                  Fix ready on branch <span className="font-mono text-xs">{fix.fixBranch}</span>: review and merge it
-                </p>
-                <p className="mt-0.5 text-xs">
+              <Notice
+                tone="success"
+                title={
+                  <>
+                    Fix ready on branch <span className="font-mono text-xs">{fix.fixBranch}</span>: review and merge it
+                  </>
+                }
+              >
+                <p>
                   The tests passed on attempt {fix.testAttempt ?? 1} of 3.{" "}
                   {fix.prUrl && (
-                    <a href={fix.prUrl} target="_blank" rel="noreferrer" className="font-medium text-emerald-800 underline">
+                    <a href={fix.prUrl} target="_blank" rel="noreferrer" className="font-medium text-brand hover:underline">
                       Open pull request #{fix.prNumber} →
                     </a>
                   )}
                 </p>
-                <p className="mt-1 text-xs text-emerald-800">
-                  Tracewise never merges. It checks once a minute whether you merged it, then watches production for the crash.
-                </p>
-              </div>
+                <p className="mt-1 text-xs text-muted-foreground">After you merge it, Tracewise watches production for the crash.</p>
+              </Notice>
               <Runs fix={fix} repo={repo} now={now} />
               <ApprovedFix fix={fix} sources={issue.ai?.sources ?? []} now={now} title="The fix in the pull request" />
             </>
@@ -262,20 +352,12 @@ export function FixPanel({ projectId, issue, now }: Props) {
 
           {fix && STOPPED.includes(fix.status) && (
             <>
-              <div
-                className={`rounded-md border px-3 py-2 ${fix.status === "not_fixed" ? "border-red-200 bg-red-50 text-red-800" : "border-amber-200 bg-amber-50 text-amber-900"}`}
+              <Notice
+                tone={fix.status === "not_fixed" ? "danger" : "warning"}
+                title={fix.status === "not_fixed" ? "The agent couldn't fix it" : fix.status === "outdated" ? "The code changed since this preview" : "Needs your approval again"}
               >
-                <p className="font-medium">
-                  {fix.status === "not_fixed" ? "The agent couldn't fix it" : fix.status === "outdated" ? "The code changed since this preview" : "Needs your approval again"}
-                </p>
-                <ul className="mt-1 list-disc space-y-0.5 pl-5 text-xs">
-                  {fix.failures.map((f, i) => (
-                    <li key={i} className="wrap-break-word">
-                      {f}
-                    </li>
-                  ))}
-                </ul>
-              </div>
+                <Reasons items={fix.failures} />
+              </Notice>
               <Runs fix={fix} repo={repo} now={now} />
             </>
           )}
@@ -291,19 +373,18 @@ export function FixPanel({ projectId, issue, now }: Props) {
           )}
 
           {data.earlier.length > 0 && (
-            <details className="text-xs text-slate-600">
-              <summary className="cursor-pointer select-none text-slate-500">Earlier attempts ({data.earlier.length})</summary>
-              <ul className="mt-1.5 space-y-1">
+            <Disclosure title={`Earlier attempts (${data.earlier.length})`}>
+              <ul className="space-y-2.5 text-xs">
                 {data.earlier.map((e) => (
                   <li key={e.id}>
-                    <span className="font-medium">#{e.attempt}</span> {STATUS_NAME[e.status]} · {timeAgo(e.requestedAt ?? undefined, now)}
-                    {e.hint && <> · note: “{e.hint}”</>}
-                    {e.approach && <span className="block text-slate-500">{e.approach}</span>}
-                    {!e.approach && e.failure && <span className="block text-red-700">{e.failure}</span>}
+                    <span className="font-medium text-foreground">#{e.attempt}</span> <span className="text-muted-foreground">{STATUS_NAME[e.status]} · {timeAgo(e.requestedAt ?? undefined, now)}</span>
+                    {e.hint && <span className="text-muted-foreground"> · note: “{e.hint}”</span>}
+                    {e.approach && <span className="mt-0.5 block text-foreground/80">{e.approach}</span>}
+                    {!e.approach && e.failure && <span className="mt-0.5 block text-danger">{e.failure}</span>}
                   </li>
                 ))}
               </ul>
-            </details>
+            </Disclosure>
           )}
         </div>
       </Card>
@@ -313,11 +394,14 @@ export function FixPanel({ projectId, issue, now }: Props) {
 
 function HintForm({ hint, onHint, busy, onSubmit, label }: { hint: string; onHint: (v: string) => void; busy: boolean; onSubmit: () => void; label: string }) {
   return (
-    <div className="space-y-2 rounded-md border border-slate-200 bg-slate-50 p-3">
-      <label className="block text-xs font-medium text-slate-700" htmlFor="fix-hint">
-        Optional note for the agent (e.g. "fix it in the caller instead", "reject unknown codes with a 400")
-      </label>
-      <textarea id="fix-hint" rows={2} maxLength={1000} value={hint} onChange={(e) => onHint(e.target.value)} className={inputClass} />
+    <div className="animate-fade-in space-y-3 rounded-lg border border-border bg-muted/40 p-4">
+      <div className="space-y-1.5">
+        <label className="block text-sm font-medium text-foreground" htmlFor="fix-hint">
+          Note for the agent <span className="font-normal text-muted-foreground">(optional)</span>
+        </label>
+        <textarea id="fix-hint" rows={2} maxLength={1000} value={hint} onChange={(e) => onHint(e.target.value)} className={inputClass} />
+        <p className="text-xs text-muted-foreground">For example: “fix it in the caller instead”, “reject unknown codes with a 400”.</p>
+      </div>
       <Button variant="primary" onClick={onSubmit} disabled={busy}>
         {label}
       </Button>
@@ -327,19 +411,25 @@ function HintForm({ hint, onHint, busy, onSubmit, label }: { hint: string; onHin
 
 function Failed({ fix, now }: { fix: Fix; now: number }) {
   return (
-    <div className="space-y-2">
-      <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-red-800">
-        <p className="font-medium">No safe fix this time{fix.preparedAt && <> ({timeAgo(fix.preparedAt, now)})</>}</p>
-        <ul className="mt-1 list-disc space-y-0.5 pl-5 text-xs">
-          {fix.failures.map((f, i) => (
-            <li key={i} className="wrap-break-word">
-              {f}
-            </li>
-          ))}
-        </ul>
-      </div>
+    <div className="space-y-3">
+      <Notice tone="danger" title={<>No safe fix this time{fix.preparedAt && <> ({timeAgo(fix.preparedAt, now)})</>}</>}>
+        <Reasons items={fix.failures} />
+      </Notice>
       <Rejected fix={fix} />
     </div>
+  );
+}
+
+/** Why the agent stopped, as a list */
+function Reasons({ items }: { items: string[] }) {
+  return (
+    <ul className="list-disc space-y-1 pl-5 text-xs marker:text-faint">
+      {items.map((f, i) => (
+        <li key={i} className="wrap-break-word">
+          {f}
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -347,28 +437,20 @@ function Failed({ fix, now }: { fix: Fix; now: number }) {
 function Rejected({ fix }: { fix: Fix }) {
   if (fix.rejected.length === 0) return null;
   return (
-    <details className="text-xs text-slate-600">
-      <summary className="cursor-pointer select-none text-slate-500">
-        The checks sent back {plural(fix.rejected.length, "draft")} before {fix.status === "ready" ? "this one passed" : "giving up"}
-      </summary>
-      <ol className="mt-1.5 list-decimal space-y-1 pl-5">
+    <Disclosure title={`The checks sent back ${plural(fix.rejected.length, "draft")} before ${fix.status === "ready" ? "this one passed" : "giving up"}`}>
+      <ol className="list-decimal space-y-1.5 pl-5 text-xs text-muted-foreground marker:text-faint">
         {fix.rejected.map((r, i) => (
           <li key={i}>
-            <span className="font-medium">{r.step === "plan" ? "Plan" : "Code"}:</span> {r.problems.join("; ")}
+            <span className="font-medium text-foreground">{r.step === "plan" ? "Plan" : "Code"}:</span> {r.problems.join("; ")}
           </li>
         ))}
       </ol>
-    </details>
+    </Disclosure>
   );
 }
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section>
-      <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">{title}</h3>
-      <div className="mt-1">{children}</div>
-    </section>
-  );
+  return <Subsection title={title}>{children}</Subsection>;
 }
 
 function Preview({ fix, sources, now }: { fix: Fix; sources: AiSource[]; now: number }) {
@@ -379,22 +461,22 @@ function Preview({ fix, sources, now }: { fix: Fix; sources: AiSource[]; now: nu
   const passed = fix.safety.filter((s) => s.ok).length;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       <div className="flex flex-wrap items-center gap-2">
-        {fix.status === "ready" && <Badge className="bg-amber-50 text-amber-800 ring-amber-200">Preview: nothing written to GitHub yet</Badge>}
-        <Badge className="bg-emerald-50 text-emerald-700 ring-emerald-200">
+        {fix.status === "ready" && <Badge className="bg-warning/10 text-warning ring-warning/30">Preview: nothing written to GitHub yet</Badge>}
+        <Badge className="bg-success/10 text-success ring-success/30">
           {passed}/{fix.safety.length} safety checks passed
         </Badge>
         {fix.attempt > 1 && <Badge>attempt {fix.attempt}</Badge>}
         {fix.crash && (
-          <span className="text-xs text-slate-500">
+          <span className="text-xs text-muted-foreground">
             crash: <span className="font-mono">{fix.crash.symbol}</span> in <span className="font-mono">{fix.crash.path}:{fix.crash.line}</span>
           </span>
         )}
       </div>
 
       {fix.hint && (
-        <p className="text-xs text-slate-500">
+        <p className="text-xs text-muted-foreground">
           Your note: “{fix.hint}”
         </p>
       )}
@@ -402,15 +484,15 @@ function Preview({ fix, sources, now }: { fix: Fix; sources: AiSource[]; now: nu
       {plan && (
         <>
           <Section title="What's wrong">
-            <p className="leading-relaxed text-slate-800">{plan.cause}</p>
+            <p className="leading-relaxed text-foreground">{plan.cause}</p>
           </Section>
           <Section title="The fix">
-            <p className="leading-relaxed text-slate-800">{plan.approach}</p>
+            <p className="leading-relaxed text-foreground">{plan.approach}</p>
             {plan.changes.length > 0 && (
-              <ul className="mt-1.5 list-disc space-y-0.5 pl-5 text-slate-700">
+              <ul className="mt-2 list-disc space-y-1 pl-5 text-foreground/80 marker:text-faint">
                 {plan.changes.map((c, i) => (
                   <li key={i}>
-                    <span className="font-mono text-xs">{c.symbol}</span> <span className="text-xs text-slate-500">({c.file})</span>
+                    <span className="font-mono text-xs">{c.symbol}</span> <span className="text-xs text-muted-foreground">({c.file})</span>
                     {c.change && <>: {c.change}</>}
                   </li>
                 ))}
@@ -419,7 +501,7 @@ function Preview({ fix, sources, now }: { fix: Fix; sources: AiSource[]; now: nu
           </Section>
           {plan.behaviourChange && (
             <Section title="What changes for users">
-              <p className="leading-relaxed text-slate-800">{plan.behaviourChange}</p>
+              <p className="leading-relaxed text-foreground">{plan.behaviourChange}</p>
             </Section>
           )}
         </>
@@ -427,7 +509,7 @@ function Preview({ fix, sources, now }: { fix: Fix; sources: AiSource[]; now: nu
 
       {fix.why.length > 0 && (
         <Section title="Why (from the AI analysis)">
-          <ul className="list-disc space-y-1 pl-5 leading-relaxed text-slate-800">
+          <ul className="list-disc space-y-1.5 pl-5 leading-relaxed text-foreground marker:text-faint">
             {fix.why.map((w, i) => (
               <li key={i}>
                 {w.text}
@@ -435,7 +517,7 @@ function Preview({ fix, sources, now }: { fix: Fix; sources: AiSource[]; now: nu
                   <span
                     key={id}
                     title={byId.get(id)?.label ?? id}
-                    className="mx-0.5 rounded bg-slate-100 px-1 py-px align-baseline font-mono text-[11px] font-semibold text-slate-700 ring-1 ring-inset ring-slate-200"
+                    className="mx-0.5 rounded bg-muted px-1 py-px align-baseline font-mono text-[11px] font-semibold text-foreground/80 ring-1 ring-inset ring-border"
                   >
                     {id}
                   </span>
@@ -457,7 +539,7 @@ function Preview({ fix, sources, now }: { fix: Fix; sources: AiSource[]; now: nu
       {testFiles.length > 0 && (
         <Section title="New test">
           {plan && (
-            <p className="mb-2 text-slate-700">
+            <p className="mb-2 text-foreground/80">
               <span className="font-medium">“{plan.test.name}”</span>
               {plan.test.checks && <>: {plan.test.checks}</>}
             </p>
@@ -472,17 +554,17 @@ function Preview({ fix, sources, now }: { fix: Fix; sources: AiSource[]; now: nu
 
       <Section title="Who uses the changed code">
         {fix.impact.length === 0 ? (
-          <p className="text-xs text-slate-500">Nothing else in the app calls the changed code (route handlers are called by the web server).</p>
+          <p className="text-xs text-muted-foreground">Nothing else in the app calls the changed code (route handlers are called by the web server).</p>
         ) : (
           <ul className="space-y-1">
             {fix.impact.map((u, i) => (
               <li key={i} className="text-xs">
-                <span className="font-mono text-slate-800">{u.from}</span>{" "}
-                <span className="text-slate-500">
+                <span className="font-mono text-foreground">{u.from}</span>{" "}
+                <span className="text-muted-foreground">
                   ({u.path}:{u.line}) {u.kind === "call" ? "calls" : "uses"} <span className="font-mono">{u.symbol}</span>
                 </span>
-                {u.isTest && <Badge className="ml-1 bg-slate-100 text-slate-600 ring-slate-200">test</Badge>}
-                {u.effect && <span className="block pl-3 text-slate-600">→ {u.effect}</span>}
+                {u.isTest && <Badge className="ml-1 bg-muted text-muted-foreground ring-border">test</Badge>}
+                {u.effect && <span className="block pl-3 text-muted-foreground">→ {u.effect}</span>}
               </li>
             ))}
           </ul>
@@ -490,25 +572,28 @@ function Preview({ fix, sources, now }: { fix: Fix; sources: AiSource[]; now: nu
       </Section>
 
       <Section title="Safety checks">
-        <ul className="space-y-0.5 text-xs">
+        <ul className="space-y-1.5 text-xs">
           {fix.safety.map((s) => (
-            <li key={s.name} className={s.ok ? "text-slate-700" : "text-red-700"}>
-              <span className={s.ok ? "text-emerald-600" : "text-red-600"}>{s.ok ? "✓" : "✗"}</span> <span className="font-medium">{s.name}</span>
-              {s.detail && <span className="text-slate-500">: {s.detail}</span>}
+            <li key={s.name} className={`flex gap-2 ${s.ok ? "text-foreground/80" : "text-danger"}`}>
+              {s.ok ? <Check className="mt-px h-3.5 w-3.5 shrink-0 text-success" aria-label="passed" /> : <X className="mt-px h-3.5 w-3.5 shrink-0 text-danger" aria-label="failed" />}
+              <span>
+                <span className="font-medium">{s.name}</span>
+                {s.detail && <span className="text-muted-foreground">: {s.detail}</span>}
+              </span>
             </li>
           ))}
         </ul>
-        <p className="mt-1.5 text-xs text-slate-500">The tests themselves run in the repo's GitHub Actions once the fix is applied.</p>
+        <p className="mt-2 text-xs text-muted-foreground">The tests themselves run in the repo's GitHub Actions once the fix is applied.</p>
       </Section>
 
       {(fix.risks.length > 0 || fix.warnings.length > 0) && (
         <Section title="Risks and warnings">
-          <ul className="list-disc space-y-0.5 pl-5 text-slate-700">
+          <ul className="list-disc space-y-1 pl-5 text-foreground/80 marker:text-faint">
             {fix.risks.map((r, i) => (
               <li key={`r${i}`}>{r}</li>
             ))}
             {fix.warnings.map((w, i) => (
-              <li key={`w${i}`} className="text-amber-800">
+              <li key={`w${i}`} className="text-warning">
                 {w}
               </li>
             ))}
@@ -518,7 +603,7 @@ function Preview({ fix, sources, now }: { fix: Fix; sources: AiSource[]; now: nu
 
       <Rejected fix={fix} />
 
-      <p className="border-t border-slate-100 pt-2 text-xs text-slate-400">
+      <p className="border-t border-border/60 pt-3 text-xs text-muted-foreground">
         {fix.model && <>{fix.model} · </>}
         {fix.branch && fix.commit && (
           <>
@@ -533,38 +618,38 @@ function Preview({ fix, sources, now }: { fix: Fix; sources: AiSource[]; now: nu
 }
 
 const ROW_STYLE = {
-  add: "bg-emerald-50 text-emerald-900",
-  del: "bg-red-50 text-red-900",
-  context: "text-slate-700",
+  add: "bg-success/10 text-success",
+  del: "bg-danger/10 text-danger",
+  context: "text-foreground/80",
 } as const;
 const SIGN = { add: "+", del: "-", context: " " } as const;
 
 /** One file's diff with old and new line numbers */
 function FileDiff({ file }: { file: FixFile }) {
   return (
-    <div className="overflow-hidden rounded-md border border-slate-200">
-      <div className="flex items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-3 py-1.5 text-xs">
-        <span className="font-mono font-medium text-slate-800">
+    <div className="overflow-hidden rounded-lg border border-border">
+      <div className="flex items-center justify-between gap-2 border-b border-border bg-muted/60 px-3.5 py-2 text-xs">
+        <span className="font-mono font-medium text-foreground">
           {file.path}
-          {file.created && <Badge className="ml-2 bg-sky-50 text-sky-700 ring-sky-200">new file</Badge>}
+          {file.created && <Badge className="ml-2 bg-info/10 text-info ring-info/30">new file</Badge>}
         </span>
         <span className="shrink-0 font-mono">
-          <span className="text-emerald-700">+{file.added}</span> <span className="text-red-700">-{file.removed}</span>
+          <span className="text-success">+{file.added}</span> <span className="text-danger">-{file.removed}</span>
         </span>
       </div>
       <div className="overflow-x-auto">
         <table className="w-full border-collapse font-mono text-xs leading-5">
           <tbody>
             {file.hunks.map((h, hi) => [
-              <tr key={`h${hi}`} className="bg-slate-100 text-slate-500">
+              <tr key={`h${hi}`} className="bg-muted text-muted-foreground">
                 <td colSpan={4} className="px-3 py-0.5">
                   @@ -{h.oldStart},{h.oldLines} +{h.newStart},{h.newLines} @@
                 </td>
               </tr>,
               ...h.lines.map((l, li) => (
                 <tr key={`${hi}-${li}`} className={ROW_STYLE[l.kind]}>
-                  <td className="w-10 select-none px-2 text-right text-slate-400">{l.oldLine ?? ""}</td>
-                  <td className="w-10 select-none px-2 text-right text-slate-400">{l.newLine ?? ""}</td>
+                  <td className="w-10 select-none px-2 text-right text-faint">{l.oldLine ?? ""}</td>
+                  <td className="w-10 select-none px-2 text-right text-faint">{l.newLine ?? ""}</td>
                   <td className="w-4 select-none text-center">{SIGN[l.kind]}</td>
                   <td className="whitespace-pre pr-3">{l.text}</td>
                 </tr>
@@ -578,10 +663,10 @@ function FileDiff({ file }: { file: FixFile }) {
 }
 
 const RUN_STYLE: Record<FixRun["status"], string> = {
-  waiting: "bg-slate-100 text-slate-600 ring-slate-200",
-  running: "bg-sky-50 text-sky-700 ring-sky-200",
-  passed: "bg-emerald-50 text-emerald-700 ring-emerald-200",
-  failed: "bg-red-50 text-red-700 ring-red-200",
+  waiting: "bg-muted text-muted-foreground ring-border",
+  running: "bg-info/10 text-info ring-info/30",
+  passed: "bg-success/10 text-success ring-success/30",
+  failed: "bg-danger/10 text-danger ring-danger/30",
 };
 
 /** Every commit the agent pushed and its GitHub Actions result (kept after the fix ends) */
@@ -589,31 +674,30 @@ function Runs({ fix, repo, now }: { fix: Fix; repo: string; now: number }) {
   if (fix.runs.length === 0) return null;
   return (
     <Section title="Test attempts (GitHub Actions)">
-      <ol className="space-y-2">
+      <ol className="divide-y divide-border/60 overflow-hidden rounded-lg border border-border">
         {fix.runs.map((r) => (
-          <li key={r.attempt} className="text-xs">
+          <li key={r.attempt} className="px-3.5 py-2.5 text-xs">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="font-medium text-slate-800">Attempt {r.attempt}/3</span>
+              <span className="font-medium text-foreground">Attempt {r.attempt}/3</span>
               <Badge className={RUN_STYLE[r.status]}>{r.status}</Badge>
               {r.commit && (
-                <a href={`https://github.com/${repo}/commit/${r.commit}`} target="_blank" rel="noreferrer" className="font-mono text-indigo-700 hover:underline">
+                <a href={`https://github.com/${repo}/commit/${r.commit}`} target="_blank" rel="noreferrer" className="font-mono text-brand hover:underline">
                   {r.commit.slice(0, 7)}
                 </a>
               )}
               {r.runUrl && (
-                <a href={r.runUrl} target="_blank" rel="noreferrer" className="text-indigo-700 hover:underline">
+                <a href={r.runUrl} target="_blank" rel="noreferrer" className="text-brand hover:underline">
                   view run →
                 </a>
               )}
-              {r.startedAt && <span className="text-slate-400">{timeAgo(r.startedAt, now)}</span>}
+              {r.startedAt && <span className="text-faint">{timeAgo(r.startedAt, now)}</span>}
             </div>
-            {r.changes.length > 0 && <p className="mt-0.5 font-mono text-slate-500">{r.changes.join(", ")}</p>}
-            {r.failedStep && <p className="mt-0.5 text-red-700">Failed step: {r.failedStep}</p>}
+            {r.changes.length > 0 && <p className="mt-0.5 font-mono text-muted-foreground">{r.changes.join(", ")}</p>}
+            {r.failedStep && <p className="mt-0.5 text-danger">Failed step: {r.failedStep}</p>}
             {r.output && (
-              <details className="mt-1">
-                <summary className="cursor-pointer select-none text-slate-500">Test output</summary>
-                <pre className="mt-1 max-h-80 overflow-auto rounded-md bg-slate-900 p-2 font-mono text-[11px] leading-relaxed text-slate-100">{r.output}</pre>
-              </details>
+              <Disclosure title="Test output" className="mt-2">
+                <pre className="max-h-80 overflow-auto rounded-md bg-code p-3 font-mono text-[11px] leading-relaxed text-code-foreground">{r.output}</pre>
+              </Disclosure>
             )}
           </li>
         ))}
@@ -625,14 +709,9 @@ function Runs({ fix, repo, now }: { fix: Fix; repo: string; now: number }) {
 /** The fix as it is on the branch now (retries may have changed it), folded away */
 function ApprovedFix({ fix, sources, now, title = "The approved fix" }: { fix: Fix; sources: AiSource[]; now: number; title?: string }) {
   return (
-    <details className="rounded-md border border-slate-200 p-3">
-      <summary className="cursor-pointer select-none text-sm font-medium text-slate-700">
-        {title} ({plural(fix.files.length, "file")})
-      </summary>
-      <div className="mt-3">
-        <Preview fix={fix} sources={sources} now={now} />
-      </div>
-    </details>
+    <Disclosure title={`${title} (${plural(fix.files.length, "file")})`}>
+      <Preview fix={fix} sources={sources} now={now} />
+    </Disclosure>
   );
 }
 
@@ -651,7 +730,7 @@ function ReleaseName({ release, repo }: { release: string; repo: string }) {
 /** After the pull request (12d-2): merged or closed, then confirmed in production or back again */
 function AfterPullRequest({ fix, repo, confirmMinutes, now }: { fix: Fix; repo: string; confirmMinutes: number; now: number }) {
   const pr = fix.prUrl ? (
-    <a href={fix.prUrl} target="_blank" rel="noreferrer" className="font-medium underline">
+    <a href={fix.prUrl} target="_blank" rel="noreferrer" className="font-medium text-brand hover:underline">
       pull request #{fix.prNumber}
     </a>
   ) : (
@@ -664,77 +743,72 @@ function AfterPullRequest({ fix, repo, confirmMinutes, now }: { fix: Fix; repo: 
   return (
     <>
       {fix.status === "merged" && (
-        <div className="rounded-md border border-indigo-200 bg-indigo-50 px-3 py-2 text-indigo-950">
-          <p className="font-medium">Merged: waiting to see the fix in production</p>
-          <p className="mt-0.5 text-xs">
+        <Notice tone="brand" title="Merged: waiting to see the fix in production">
+          <p>
             You merged {pr} {timeAgo(fix.mergedAt ?? undefined, now)}
             {merge && <> (commit {merge})</>}.
           </p>
           {fix.productionRelease ? (
-            <p className="mt-1 text-xs">
+            <p className="mt-1">
               Release <ReleaseName release={fix.productionRelease} repo={repo} /> contains the fix and is running since{" "}
               {timeAgo(fix.productionSeenAt ?? undefined, now)}. If it doesn't crash with this error by {dateTime(fix.confirmBy ?? undefined)}, the fix is
               confirmed and the issue resolved.
             </p>
           ) : (
-            <p className="mt-1 text-xs">
+            <p className="mt-1">
               No release with the fix has been seen yet. Deploy it: Tracewise sees each new release in the app's events and logs, asks GitHub whether it
               contains the merge commit, and then watches it for {plural(confirmMinutes, "minute")}.
             </p>
           )}
-        </div>
+        </Notice>
       )}
 
       {fix.status === "confirmed" && (
-        <div className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-emerald-900">
-          <p className="font-medium">Fix confirmed in production</p>
-          <p className="mt-0.5 text-xs">
+        <Notice tone="success" title="Fix confirmed in production">
+          <p>
             Release {fix.productionRelease && <ReleaseName release={fix.productionRelease} repo={repo} />} contains {pr} and ran
             {ranMinutes !== null ? ` ${plural(ranMinutes, "minute")}` : ""} without this error, so the issue was resolved{" "}
             {timeAgo(fix.confirmedAt ?? undefined, now)}. If the error comes back in a release with the fix, the issue reopens and you get an alert.
           </p>
-        </div>
+        </Notice>
       )}
 
       {fix.status === "regressed" && (
-        <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-red-800">
-          <p className="font-medium">The error came back after the fix</p>
-          <p className="mt-0.5 text-xs">
+        <Notice tone="danger" title="The error came back after the fix">
+          <p>
             Release {fix.regressedRelease && <ReleaseName release={fix.regressedRelease} repo={repo} />} contains {pr}, but this error happened in it{" "}
             {timeAgo(fix.regressedAt ?? undefined, now)}. The fix didn't cover every case: try another fix.
           </p>
-        </div>
+        </Notice>
       )}
 
       {fix.status === "closed" && (
-        <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-slate-700">
-          <p className="font-medium">Pull request closed without merging</p>
-          <p className="mt-0.5 text-xs">
+        <Notice title="Pull request closed without merging">
+          <p>
             {pr} was closed {timeAgo(fix.closedAt ?? undefined, now)}. The branch <span className="font-mono">{fix.fixBranch}</span> is kept, so you can
             reopen it on GitHub.
           </p>
-        </div>
+        </Notice>
       )}
 
       {fix.releaseChecks.length > 0 && (
-        <details className="text-xs text-slate-600">
-          <summary className="cursor-pointer select-none text-slate-500">Releases seen since the merge ({fix.releaseChecks.length})</summary>
-          <ul className="mt-1.5 space-y-1">
+        <Disclosure title={`Releases seen since the merge (${fix.releaseChecks.length})`}>
+          <ul className="space-y-1.5 text-xs text-muted-foreground">
             {fix.releaseChecks.map((c) => (
               <li key={c.release}>
                 <ReleaseName release={c.release} repo={repo} /> ·{" "}
                 {c.contains === true ? (
-                  <span className="text-emerald-700">has the fix</span>
+                  <span className="text-success">has the fix</span>
                 ) : c.contains === false ? (
-                  <span className="text-slate-500">older code, without the fix</span>
+                  <span className="text-muted-foreground">older code, without the fix</span>
                 ) : (
-                  <span className="text-slate-500">GitHub doesn't know this release</span>
+                  <span className="text-muted-foreground">GitHub doesn't know this release</span>
                 )}{" "}
                 · first seen {timeAgo(c.firstSeen ?? undefined, now)}
               </li>
             ))}
           </ul>
-        </details>
+        </Disclosure>
       )}
     </>
   );

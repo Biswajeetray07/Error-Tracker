@@ -3,35 +3,40 @@ import { clockTime, LEVEL_COLORS } from "../lib/format";
 import type { Breadcrumb } from "../lib/types";
 
 const CATEGORY_STYLE: Record<string, string> = {
-  "ui.click": "bg-violet-50 text-violet-700 ring-violet-200",
-  navigation: "bg-sky-50 text-sky-700 ring-sky-200",
-  fetch: "bg-amber-50 text-amber-800 ring-amber-200",
-  xhr: "bg-amber-50 text-amber-800 ring-amber-200",
-  "http.client": "bg-amber-50 text-amber-800 ring-amber-200",
-  http: "bg-teal-50 text-teal-700 ring-teal-200",
-  console: "bg-slate-100 text-slate-700 ring-slate-200",
+  "ui.click": "bg-brand/10 text-brand ring-brand/30",
+  navigation: "bg-info/10 text-info ring-info/30",
+  fetch: "bg-warning/10 text-warning ring-warning/30",
+  xhr: "bg-warning/10 text-warning ring-warning/30",
+  "http.client": "bg-warning/10 text-warning ring-warning/30",
+  http: "bg-brand/10 text-brand ring-brand/30",
+  console: "bg-muted text-foreground/80 ring-border",
 };
 
 /** What happened before the error, oldest first, ending with the error itself. */
 export function Breadcrumbs({ crumbs, errorAt, errorText }: { crumbs: Breadcrumb[]; errorAt: string; errorText: string }) {
-  if (crumbs.length === 0) return <p className="text-sm text-slate-500">No breadcrumbs were recorded before this error.</p>;
+  if (crumbs.length === 0) return <p className="text-sm text-muted-foreground">No breadcrumbs were recorded before this error.</p>;
   return (
-    <ol className="space-y-px font-mono text-xs">
+    <ol className="relative space-y-px font-mono text-xs before:absolute before:top-3 before:bottom-3 before:left-[0.6875rem] before:w-px before:bg-border">
       {crumbs.map((c, i) => (
-        <li key={i} className="grid grid-cols-[7rem_6.5rem_1fr] items-baseline gap-2 rounded px-2 py-1 hover:bg-slate-50">
-          <span className="text-slate-400">{clockTime(c.timestamp)}</span>
+        <li
+          key={i}
+          className="relative grid grid-cols-[1.5rem_5.5rem_minmax(0,1fr)] items-baseline gap-x-2 gap-y-1 rounded-md py-1.5 pr-2 transition-colors hover:bg-muted/50 sm:grid-cols-[1.5rem_6.5rem_6.5rem_minmax(0,1fr)]"
+        >
+          <span className="relative top-px mx-auto h-2 w-2 rounded-full bg-card ring-2 ring-border" aria-hidden />
+          <span className="text-faint">{clockTime(c.timestamp)}</span>
           <span>
-            <Badge className={CATEGORY_STYLE[c.category] ?? "bg-slate-100 text-slate-700 ring-slate-200"}>{c.category}</Badge>
+            <Badge className={CATEGORY_STYLE[c.category] ?? "bg-muted text-foreground/80 ring-border"}>{c.category}</Badge>
           </span>
-          <span className={`wrap-break-word ${LEVEL_COLORS[c.level ?? "info"] ?? ""}`}>{c.message ?? JSON.stringify(c.data ?? {})}</span>
+          <span className={`col-span-2 wrap-break-word sm:col-span-1 col-start-2 sm:col-start-auto ${LEVEL_COLORS[c.level ?? "info"] ?? ""}`}>{c.message ?? JSON.stringify(c.data ?? {})}</span>
         </li>
       ))}
-      <li className="grid grid-cols-[7rem_6.5rem_1fr] items-baseline gap-2 rounded bg-red-50 px-2 py-1">
-        <span className="text-red-400">{clockTime(errorAt)}</span>
+      <li className="relative grid grid-cols-[1.5rem_5.5rem_minmax(0,1fr)] items-baseline gap-x-2 gap-y-1 rounded-md bg-danger/10 py-1.5 pr-2 sm:grid-cols-[1.5rem_6.5rem_6.5rem_minmax(0,1fr)]">
+        <span className="relative top-px mx-auto h-2 w-2 rounded-full bg-danger ring-4 ring-danger/20" aria-hidden />
+        <span className="text-danger">{clockTime(errorAt)}</span>
         <span>
-          <Badge className="bg-red-100 text-red-700 ring-red-200">error</Badge>
+          <Badge className="bg-danger/15 text-danger ring-danger/30">error</Badge>
         </span>
-        <span className="font-semibold text-red-700">{errorText}</span>
+        <span className="col-span-2 col-start-2 font-semibold wrap-break-word text-danger sm:col-span-1 sm:col-start-auto">{errorText}</span>
       </li>
     </ol>
   );

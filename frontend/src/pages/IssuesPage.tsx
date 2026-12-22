@@ -1,11 +1,15 @@
-import { useState, type FormEvent } from "react";
+import { ChevronRight, PartyPopper, SearchX } from "lucide-react";
+import { useState } from "react";
 import { Link, useSearchParams } from "react-router";
-import { Badge, Button, EmptyState, ErrorBox, Loading, Pagination, StatusBadge } from "../components/ui";
+import { EventsChart } from "../components/EventsChart";
+import { Badge, EmptyState, ErrorBox, PageHeader, Pagination, SearchBox, Segmented, Skeleton, StatusBadge } from "../components/ui";
 import { plural, serviceColor, timeAgo } from "../lib/format";
 import { useProject } from "../lib/project-outlet";
-import { inputClass, selectClass } from "../lib/styles";
-import type { IssueListResponse } from "../lib/types";
+import { selectClass } from "../lib/styles";
+import type { IssueListItem, IssueListResponse } from "../lib/types";
+import { useEventsPerDay } from "../lib/stats";
 import { useApi, useNow } from "../lib/useApi";
+import { cn } from "../lib/utils";
 
 const STATUS_TABS = [
   { value: "unresolved", label: "Unresolved" },
@@ -19,6 +23,88 @@ const SORTS = [
   { value: "firstSeen", label: "First seen" },
   { value: "eventCount", label: "Most events" },
 ] as const;
+
+/** "TypeError: x is undefined" → ["TypeError", "x is undefined"]; other titles stay whole */
+function splitTitle(title: string): [string | null, string] {
+  const at = title.indexOf(": ");
+  if (at > 0 && at < 60 && /^[A-Za-z_$][\w$.]*$/.test(title.slice(0, at))) return [title.slice(0, at), title.slice(at + 2)];
+  return [null, title];
+}
+
+function IssueRow({ issue, projectId, now }: { issue: IssueListItem; projectId: string; now: number }) {
+  const [type, message] = splitTitle(issue.title);
+  const dot = issue.status === "unresolved" ? "bg-danger" : issue.status === "resolved" ? "bg-success" : "bg-faint";
+  return (
+    <li>
+      <Link
+        to={`/projects/${projectId}/issues/${issue._id}`}
+        className="group grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3 px-4 py-3.5 transition-[background-color,box-shadow] hover:bg-muted/40 hover:shadow-[inset_2px_0_0_var(--brand)] sm:grid-cols-[auto_minmax(0,1fr)_5.5rem_7rem_auto]"
+      >
+        <span className={cn("mt-1.5 h-2 w-2 rounded-full", dot)} aria-label={issue.status} />
+        <div className="min-w-0">
+          <p className="truncate text-sm">
+            {type && <span className={cn("font-semibold", issue.status === "unresolved" ? "text-danger" : "text-foreground")}>{type}</span>}
+            {type && <span className="text-faint">: </span>}
+            <span className={type ? "text-foreground/80" : "font-medium text-foreground"}>{message}</span>
+          </p>
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+            {issue.status !== "unresolved" && <StatusBadge status={issue.status} />}
+            {issue.culprit && <span className="max-w-full truncate font-mono text-[11px]">{issue.culprit}</span>}
+            {issue.services.map((s) => (
+              <Badge key={s} className={serviceColor(s)}>
+                {s}
+              </Badge>
+            ))}
+            {/* On phones the numbers go here */}
+            <span className="sm:hidden">
+              · {plural(issue.eventCount, "event")} · {timeAgo(issue.lastSeen, now)}
+            </span>
+          </div>
+        </div>
+        <div className="hidden text-right sm:block">
+          <p className="text-sm font-semibold tabular-nums text-foreground">{issue.eventCount.toLocaleString()}</p>
+          <p className="text-[11px] text-faint">events</p>
+        </div>
+        <div className="hidden text-right sm:block">
+          <p className="text-sm text-foreground/80">{timeAgo(issue.lastSeen, now)}</p>
+          <p className="text-[11px] text-faint">first {timeAgo(issue.firstSeen, now)}</p>
+        </div>
+        <ChevronRight className="mt-1 h-4 w-4 text-faint transition-transform group-hover:translate-x-0.5" aria-hidden />
+      </Link>
+    </li>
+  );
+}
+
+/** Errors over the last 14 days: totals on the left, bars on the right */
+function Overview({ projectId }: { projectId: string }) {
+  const stats = useEventsPerDay(projectId);
+  const days = stats.data?.days;
+  const today = days?.[days.length - 1]?.events ?? 0;
+  const peak = days?.reduce((best, d) => (d.events > best.events ? d : best), days[0]!);
+  return (
+    <section className="grid gap-6 rounded-2xl border border-border bg-card p-6 shadow-[0_1px_2px_rgb(0_0_0/0.04)] lg:grid-cols-[13rem_minmax(0,1fr)] lg:gap-10">
+      <div className="flex gap-8 lg:flex-col lg:gap-5">
+        <div>
+          <p className="text-xs text-muted-foreground">Errors · 14 days</p>
+          <p className="mt-1 text-3xl font-semibold tracking-tight text-foreground tabular-nums">{stats.data ? stats.data.total.toLocaleString() : "–"}</p>
+        </div>
+        <div className="flex gap-8">
+          <div>
+            <p className="text-xs text-muted-foreground">Today</p>
+            <p className={cn("mt-1 text-lg font-semibold tabular-nums", today > 0 ? "text-danger" : "text-foreground")}>{stats.data ? today.toLocaleString() : "–"}</p>
+          </div>
+          <div>
+            <p className="text-xs text-muted-foreground">Peak day</p>
+            <p className="mt-1 text-lg font-semibold text-foreground tabular-nums">{peak ? peak.events.toLocaleString() : "–"}</p>
+          </div>
+        </div>
+      </div>
+      <div className="min-w-0 self-end">
+        {stats.error ? <p className="text-sm text-muted-foreground">Chart unavailable.</p> : <EventsChart days={days} height="h-28" />}
+      </div>
+    </section>
+  );
+}
 
 export function IssuesPage() {
   const { project } = useProject();
@@ -54,14 +140,9 @@ export function IssuesPage() {
     setParams(next);
   }
 
-  function submitSearch(e: FormEvent) {
-    e.preventDefault();
-    setParam("q", search.trim() || null);
-  }
-
   const filterSelect = (key: "service" | "release" | "environment", label: string, values: string[] = []) => (
     <select
-      className={selectClass}
+      className={cn(selectClass, "h-8 py-0 text-xs", params.get(key) && "border-ring/50 text-foreground")}
       value={params.get(key) ?? ""}
       onChange={(e) => setParam(key, e.target.value || null)}
       aria-label={label}
@@ -76,85 +157,107 @@ export function IssuesPage() {
   );
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="inline-flex rounded-md bg-slate-100 p-0.5">
-          {STATUS_TABS.map((t) => (
-            <button
-              key={t.value}
-              type="button"
-              onClick={() => setParam("status", t.value === "unresolved" ? null : t.value)}
-              className={`rounded px-3 py-1 text-sm font-medium ${status === t.value ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"}`}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
+    <div>
+      <PageHeader eyebrow={project.name} title="Issues" />
+      <div className="space-y-6">
+      <Overview projectId={project.id} />
+      <div className="space-y-3">
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <Segmented
+          label="Status"
+          value={status}
+          onChange={(v) => setParam("status", v === "unresolved" ? null : v)}
+          options={STATUS_TABS.map((t) => ({ value: t.value as string, label: t.label }))}
+        />
+        <SearchBox
+          className="lg:w-72"
+          label="Search issue titles"
+          placeholder="Search issues"
+          value={search}
+          onChange={setSearch}
+          onSubmit={() => setParam("q", search.trim() || null)}
+          onClear={
+            params.get("q")
+              ? () => {
+                  setSearch("");
+                  setParam("q", null);
+                }
+              : undefined
+          }
+        />
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
         {filterSelect("service", "Service", data?.filters.services)}
         {filterSelect("release", "Release", data?.filters.releases)}
         {filterSelect("environment", "Environment", data?.filters.environments)}
-        <select className={selectClass} value={sort} onChange={(e) => setParam("sort", e.target.value)} aria-label="Sort">
+        <select className={cn(selectClass, "h-8 py-0 text-xs")} value={sort} onChange={(e) => setParam("sort", e.target.value)} aria-label="Sort">
           {SORTS.map((s) => (
             <option key={s.value} value={s.value}>
               Sort: {s.label}
             </option>
           ))}
         </select>
-        <form onSubmit={submitSearch} className="ml-auto flex gap-2">
-          <input className={`${inputClass} w-56`} placeholder="Search titles" value={search} onChange={(e) => setSearch(e.target.value)} />
-          <Button type="submit">Search</Button>
-        </form>
+        {data && <span className="ml-auto text-xs text-muted-foreground tabular-nums">{plural(data.total, "issue")}</span>}
+      </div>
       </div>
 
       <ErrorBox error={error} />
 
       {!data ? (
-        !error && <Loading />
+        !error && (
+          <div className="overflow-hidden rounded-2xl border border-border bg-card">
+            {[0, 1, 2, 3, 4].map((i) => (
+              <div key={i} className="flex items-center gap-3 border-b border-border/60 px-4 py-4 last:border-0">
+                <Skeleton className="h-2 w-2 rounded-full" />
+                <div className="flex-1 space-y-2">
+                  <Skeleton className="h-3.5 w-2/3" />
+                  <Skeleton className="h-3 w-1/3" />
+                </div>
+                <Skeleton className="h-6 w-12" />
+              </div>
+            ))}
+          </div>
+        )
       ) : data.issues.length === 0 ? (
-        <EmptyState title={status === "unresolved" && !hasFilters ? "No unresolved issues" : "No issues match these filters"}>
-          Errors from your apps appear here. See <Link className="text-indigo-600 hover:underline" to={`/projects/${project.id}/settings`}>Settings & setup</Link> to connect the SDK.
+        <EmptyState
+          icon={status === "unresolved" && !hasFilters ? PartyPopper : SearchX}
+          tone={status === "unresolved" && !hasFilters ? "success" : "neutral"}
+          title={status === "unresolved" && !hasFilters ? "No unresolved issues" : "No issues match these filters"}
+        >
+          {status === "unresolved" && !hasFilters ? (
+            <>
+              New errors show up here within seconds.{" "}
+              <Link className="font-medium text-brand hover:underline" to={`/projects/${project.id}/setup`}>
+                Not connected yet?
+              </Link>
+            </>
+          ) : (
+            "Try another status or filter."
+          )}
         </EmptyState>
       ) : (
-        <div className={`overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm transition-opacity ${loading ? "opacity-60" : ""}`}>
-          <table className="w-full text-sm">
-            <thead className="bg-slate-50 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
-              <tr>
-                <th className="px-4 py-2">Issue</th>
-                <th className="px-4 py-2 text-right">Events</th>
-                <th className="px-4 py-2">Last seen</th>
-                <th className="px-4 py-2">First seen</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {data.issues.map((issue) => (
-                <tr key={issue._id} className="hover:bg-slate-50">
-                  <td className="max-w-0 px-4 py-3">
-                    <Link to={`/projects/${project.id}/issues/${issue._id}`} className="block">
-                      <span className="block truncate font-medium text-slate-900 hover:text-indigo-700">{issue.title}</span>
-                      <span className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
-                        {issue.status !== "unresolved" && <StatusBadge status={issue.status} />}
-                        {issue.culprit && <span className="truncate font-mono">{issue.culprit}</span>}
-                        {issue.services.map((s) => (
-                          <Badge key={s} className={serviceColor(s)}>
-                            {s}
-                          </Badge>
-                        ))}
-                      </span>
-                    </Link>
-                  </td>
-                  <td className="px-4 py-3 text-right font-medium tabular-nums text-slate-900">{issue.eventCount.toLocaleString()}</td>
-                  <td className="whitespace-nowrap px-4 py-3 text-slate-600">{timeAgo(issue.lastSeen, now)}</td>
-                  <td className="whitespace-nowrap px-4 py-3 text-slate-600">{timeAgo(issue.firstSeen, now)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <div className="border-t border-slate-100 px-4 pb-3 text-xs text-slate-500">
-            <Pagination page={data.page} limit={data.limit} total={data.total} onPage={(p) => setParam("page", String(p))} />
-            <p className="pt-2">{plural(data.total, "issue")}</p>
+        <div className={cn("overflow-hidden rounded-2xl border border-border bg-card shadow-[0_1px_2px_rgb(0_0_0/0.04)] transition-opacity", loading && "opacity-60")}>
+          <div className="hidden grid-cols-[auto_minmax(0,1fr)_5.5rem_7rem_auto] gap-x-3 border-b border-border/60 bg-muted/40 px-4 py-2 text-[11px] font-medium tracking-wide text-faint uppercase sm:grid">
+            <span className="w-2" />
+            <span>Issue</span>
+            <span className="text-right">Events</span>
+            <span className="text-right">Last seen</span>
+            <span className="w-4" />
           </div>
+          <ul className="divide-y divide-border/60">
+            {data.issues.map((issue) => (
+              <IssueRow key={issue._id} issue={issue} projectId={project.id} now={now} />
+            ))}
+          </ul>
+          {data.total > data.limit && (
+            <div className="border-t border-border/60 px-4 pb-3">
+              <Pagination page={data.page} limit={data.limit} total={data.total} onPage={(p) => setParam("page", String(p))} />
+            </div>
+          )}
         </div>
       )}
+      </div>
     </div>
   );
 }

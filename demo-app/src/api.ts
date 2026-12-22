@@ -24,11 +24,15 @@ const publicDir = fileURLToPath(new URL("../public/", import.meta.url));
 // sdk/dist (resolved through the installed package, so it is the built SDK)
 const sdkDist = path.dirname(path.dirname(fileURLToPath(import.meta.resolve("tracewise-sdk/browser"))));
 const pageTemplate = readFileSync(path.join(publicDir, "index.html"), "utf8");
+if (!process.env["TRACEWISE_BROWSER_KEY"]) {
+  console.warn("TRACEWISE_BROWSER_KEY is missing in .env: the demo page cannot send its errors (backend: npm run seed prints it).");
+}
 
 app.get(["/", "/cart"], (_req, res) => {
-  // The API key is write-only, so it may be visible in the page.
+  // The page gets the BROWSER key (public). The server key stays in this process: a page
+  // sending it would be refused (403), since a key in a page is visible to everyone.
   const config = {
-    apiKey: process.env["TRACEWISE_API_KEY"],
+    apiKey: process.env["TRACEWISE_BROWSER_KEY"],
     endpoint: process.env["TRACEWISE_ENDPOINT"] ?? "http://localhost:4000",
     release: process.env["WEB_RELEASE"] ?? "shop-web@1.0.0",
   };

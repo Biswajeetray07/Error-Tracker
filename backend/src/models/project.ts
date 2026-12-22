@@ -9,9 +9,16 @@ const projectSchema = new Schema(
      *  (Optional only so projects made by scripts before Phase 9 still load:
      *  claim those with `npm run claim:demo -- <email>`.) */
     ownerId: { type: Schema.Types.ObjectId, ref: "User" },
-    /** Write-only key used by the SDK. Visible inside browser apps, so it can
-     *  only SEND data, never read it. */
+    /** The SERVER key (Phase 16): secret, for Node.js apps (kept in their .env). Write-only:
+     *  it can only SEND data, never read it. Refused when sent from a web page (Origin header).
+     *  (Keys made before Phase 16 start with "tw_" and work as server keys.) */
     apiKey: { type: String, required: true, unique: true },
+    /** The BROWSER key (Phase 16): public, for web pages. Also write-only. Only accepted from
+     *  allowedOrigins when that list is not empty. Sparse: projects from before Phase 16 get
+     *  one when the API starts (ensureBrowserKeys). */
+    browserKey: { type: String, unique: true, sparse: true, default: () => generateBrowserKey() },
+    /** Websites allowed to use the browser key, as origins ("https://myshop.com"). Empty = any site. */
+    allowedOrigins: { type: [String], default: [] },
     /** Set by an admin: the SDK's events and logs for this project are refused (403) */
     ingestPausedAt: { type: Date, default: null },
     /** Discord / Slack (or any) webhook that receives alerts. No URL = no alerts. */
@@ -80,9 +87,24 @@ const projectSchema = new Schema(
 
 projectSchema.index({ ownerId: 1, createdAt: -1 });
 
+/** A new server key (secret: Node.js apps) */
 export function generateApiKey() {
-  return `tw_${randomBytes(24).toString("hex")}`;
+  return `tw_srv_${randomBytes(24).toString("hex")}`;
+}
+
+/** A new browser key (public: web pages) */
+export function generateBrowserKey() {
+  return `tw_pub_${randomBytes(24).toString("hex")}`;
 }
 
 export type Project = InferSchemaType<typeof projectSchema>;
 export const ProjectModel = model("Project", projectSchema);
+
+/** Projects from before Phase 16 have no browser key: give each one (run when the API starts). Returns how many. */
+export async function ensureBrowserKeys(): Promise<number> {
+  const missing = await ProjectModel.find({ browserKey: { $exists: false } }, { _id: 1 }).lean();
+  for (const p of missing) {
+    await ProjectModel.updateOne({ _id: p._id, browserKey: { $exists: false } }, { $set: { browserKey: generateBrowserKey() } });
+  }
+  return missing.length;
+}

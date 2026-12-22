@@ -17,6 +17,7 @@
     "test:sdk": "tsx scripts/test-sdk-e2e.ts",
     "test:browser": "tsx scripts/test-browser-sdk.ts",
     "test:pii": "tsx scripts/test-pii.ts",
+    "test:keys": "tsx scripts/test-keys.ts",
     "test:ai": "tsx scripts/test-ai.ts",
     "ai:index": "tsx scripts/ai-index.ts",
     "agent:index": "tsx scripts/agent-index.ts",
